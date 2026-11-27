@@ -12,7 +12,6 @@ public struct VoxelVertex
     public float2 uv;
     public float texIndex;
 }
-
 [BurstCompile]
 public struct GeneratePaddedTerrainJob : IJobParallelFor
 {
@@ -30,19 +29,47 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
         int wy = chunkOriginWorld.y + (y - 1);
         int wz = chunkOriginWorld.z + (z - 1);
 
-        if (wy < 0)
+        // Solid bedrock floor at Y <= 0
+        if (wy <= 0)
         {
-            paddedVoxels[index] = 3;
+            paddedVoxels[index] = 3; // Stone
             return;
         }
 
+        // 2D Surface heightmap
         float n1 = noise.snoise(new float2(wx * 0.02f, wz * 0.02f)) * 12f;
         float n2 = noise.snoise(new float2(wx * 0.07f, wz * 0.07f)) * 3f;
-        int surfaceY = (int)math.floor(14f + n1 + n2);
+        int surfaceY = (int)math.floor(18f + n1 + n2);
 
         if (wy > surfaceY)
+        {
             paddedVoxels[index] = 0; // Air
-        else if (wy == surfaceY)
+            return;
+        }
+
+        // 3D Cave Carving (Cheese Caverns + Spaghetti Tunnels)
+        float3 cavePos = new float3(wx * 0.045f, wy * 0.065f, wz * 0.045f);
+
+        // 1. Large cavern pockets
+        float cheese = noise.snoise(cavePos * 0.75f);
+
+        // 2. Winding tunnels (carves where two noise fields both approach 0)
+        float tunnelA = math.abs(noise.snoise(cavePos + new float3(31.4f, 17.2f, 53.8f)));
+        float tunnelB = math.abs(noise.snoise(cavePos * 1.15f + new float3(91.7f, 42.1f, 11.3f)));
+        bool isTunnel = (tunnelA + tunnelB) < 0.14f;
+
+        // Taper cave threshold near the surface so hills stay mostly intact
+        float surfaceDepth = surfaceY - wy;
+        float cheeseThreshold = (surfaceDepth < 4f) ? 0.68f : 0.48f;
+
+        if (cheese > cheeseThreshold || (isTunnel && surfaceDepth > 2f))
+        {
+            paddedVoxels[index] = 0; // Carved cave air
+            return;
+        }
+
+        // Solid stratigraphy layers
+        if (wy == surfaceY)
             paddedVoxels[index] = 1; // Grass
         else if (wy >= surfaceY - 3)
             paddedVoxels[index] = 2; // Dirt
