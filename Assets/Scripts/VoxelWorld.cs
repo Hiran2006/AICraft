@@ -106,7 +106,7 @@ public class VoxelWorld : MonoBehaviour
     public int maxChunksGeneratedPerFrame = 3;
     public Camera playerCamera;
     public VoxelPlayerPhysics playerPhysics;
-
+    public VoxelHotbarUI hotbarUI;
     private readonly Dictionary<Vector3Int, VoxelChunk> chunks = new Dictionary<Vector3Int, VoxelChunk>();
     private readonly Queue<Vector3Int> loadQueue = new Queue<Vector3Int>();
     private readonly HashSet<Vector3Int> queuedSet = new HashSet<Vector3Int>();
@@ -114,7 +114,6 @@ public class VoxelWorld : MonoBehaviour
 
     private Texture2DArray runtimeTexArray;
     private Vector3Int lastPlayerChunk = new Vector3Int(int.MaxValue, int.MaxValue, int.MaxValue);
-    private byte selectedBlockID = 3;
 
     // Selection wireframe state
     private VoxelRaycast.HitInfo currentTarget;
@@ -124,6 +123,10 @@ public class VoxelWorld : MonoBehaviour
     {
         runtimeTexArray = VoxelTextureBuilder.BuildDefaultTextureArray();
         chunkMaterial.SetTexture("_BlockTextures", runtimeTexArray);
+
+        if (hotbarUI == null)
+            hotbarUI = gameObject.AddComponent<VoxelHotbarUI>();
+        hotbarUI.Initialize(runtimeTexArray);
 
         lineMaterial = new Material(Shader.Find("Hidden/Internal-Colored"));
         playerPhysics.IsBlockSolid = IsWorldBlockSolid;
@@ -238,10 +241,6 @@ public class VoxelWorld : MonoBehaviour
 
     void HandleBlockInput()
     {
-        if (Input.GetKeyDown(KeyCode.Alpha1)) selectedBlockID = 1; // Grass
-        if (Input.GetKeyDown(KeyCode.Alpha2)) selectedBlockID = 2; // Dirt
-        if (Input.GetKeyDown(KeyCode.Alpha3)) selectedBlockID = 3; // Stone
-
         currentTarget = VoxelRaycast.Raycast(playerCamera.transform.position, playerCamera.transform.forward, 6f, IsWorldBlockSolid);
 
         if (currentTarget.hit)
@@ -249,11 +248,11 @@ public class VoxelWorld : MonoBehaviour
             if (Input.GetMouseButtonDown(0))
                 SetWorldBlock(currentTarget.blockPos, 0);
 
-            if (Input.GetMouseButtonDown(1))
+            if (Input.GetMouseButtonDown(1) && hotbarUI.SelectedBlockID != 0)
             {
                 Vector3Int placePos = currentTarget.blockPos + currentTarget.faceNormal;
                 if (Vector3.Distance(placePos + Vector3.one * 0.5f, playerPhysics.transform.position + Vector3.up * 0.9f) > 1.1f)
-                    SetWorldBlock(placePos, selectedBlockID);
+                    SetWorldBlock(placePos, hotbarUI.SelectedBlockID);
             }
         }
     }
