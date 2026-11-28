@@ -1,0 +1,203 @@
+using System.IO;
+using Unity.Collections;
+using UnityEngine;
+
+public static class VoxelSaveSystem
+{
+    private static string GetWorldDir(string worldName)
+    {
+        string dir = Path.Combine(Application.persistentDataPath, "Worlds", worldName);
+        if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static string GetChunkFilePath(string worldName, Vector3Int coord)
+    {
+        string chunkDir = Path.Combine(GetWorldDir(worldName), "chunks");
+        if (!Directory.Exists(chunkDir)) Directory.CreateDirectory(chunkDir);
+        return Path.Combine(chunkDir, $"c_{coord.x}_{coord.y}_{coord.z}.bin");
+    }
+
+    public static bool ChunkExistsOnDisk(string worldName, Vector3Int coord)
+    {
+        return File.Exists(GetChunkFilePath(worldName, coord));
+    }
+
+    // RLE-compresses the 16x16x16 interior voxels of a padded 18x18x18 chunk to disk
+    public static void SaveChunk(string worldName, VoxelChunk chunk)
+    {
+        string path = GetChunkFilePath(worldName, chunk.Coord);
+        using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+        using (var bw = new BinaryWriter(fs))
+        {
+            byte currentVal = chunk.GetLocal(0, 0, 0);
+            ushort runLength = 0;
+
+            for (int y = 0; y < VoxelChunk.Size; y++)
+            {
+                for (int z = 0; z < VoxelChunk.Size; z++)
+                {
+                    for (int x = 0; x < VoxelChunk.Size; x++)
+                    {
+                        byte v = chunk.GetLocal(x, y, z);
+                        if (v == currentVal && runLength < ushort.MaxValue)
+                        {
+                            runLength++;
+                        }
+                        else
+                        {
+                            bw.Write(runLength);
+                            bw.Write(currentVal);
+                            currentVal = v;
+                            runLength = 1;
+                        }
+                    }
+                }
+            }
+
+            if (runLength > 0)
+            {
+                bw.Write(runLength);
+                bw.Write(currentVal);
+            }
+        }
+    }
+
+    // Decompresses RLE interior voxels directly into a chunk's padded NativeArray
+    public static bool LoadChunkInterior(string worldName, VoxelChunk chunk)
+    {
+        string path = GetChunkFilePath(worldName, chunk.Coord);
+        if (!File.Exists(path)) return false;
+
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read))
+        using (var br = new BinaryReader(fs))
+        {
+            int index = 0;
+            const int totalInterior = VoxelChunk.Size * VoxelChunk.Size * VoxelChunk.Size;
+
+            while (fs.Position < fs.Length && index < totalInterior)
+            {
+                ushort runLength = br.ReadUInt16();
+                byte val = br.ReadByte();
+
+                for (int i = 0; i < runLength && index < totalInterior; i++, index++)
+                {
+                    int x = index % VoxelChunk.Size;
+                    int z = (index / VoxelChunk.Size) % VoxelChunk.Size;
+                    int y = index / (VoxelChunk.Size * VoxelChunk.Size);
+                    chunk.SetPadded(x + 1, y + 1, z + 1, val);
+                }
+            }
+        }
+
+        return true;
+    }
+
+    // Decompresses RLE interior voxels into a flat 4096-byte buffer for async job overlay
+    public static bool LoadChunkInteriorRaw(string worldName, Vector3Int coord, NativeArray<byte> interiorBuffer)
+    {
+        string path = GetChunkFilePath(worldName, coord);
+        if (!File.Exists(path)) return false;
+
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read))
+        using (var br = new BinaryReader(fs))
+        {
+            int index = 0;
+            int totalInterior = interiorBuffer.Length;
+
+            while (fs.Position < fs.Length && index < totalInterior)
+            {
+                ushort runLength = br.ReadUInt16();
+                byte val = br.ReadByte();
+
+                for (int i = 0; i < runLength && index < totalInterior; i++, index++)
+                    interiorBuffer[index] = val;
+            }
+        }
+
+        return true;
+    }
+
+    public static void SavePlayerState(string worldName, Transform playerTransform)
+    {
+        string path = Path.Combine(GetWorldDir(worldName), "player.dat");
+        using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+        using (var bw = new BinaryWriter(fs))
+        {
+            Vector3 pos = playerTransform.position;
+            bw.Write(pos.x);
+            bw.Write(pos.y);
+            bw.Write(pos.z);
+            bw.Write(playerTransform.eulerAngles.y);
+        }
+    }
+
+    public static bool LoadPlayerState(string worldName, Transform playerTransform)
+    {
+        string path = Path.Combine(GetWorldDir(worldName), "player.dat");
+        if (!File.Exists(path)) return false;
+
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read))
+        using (var br = new BinaryReader(fs))
+        {
+            float x = br.ReadSingle();
+            float y = br.ReadSingle();
+            float z = br.ReadSingle();
+            float yaw = br.ReadSingle();
+
+            playerTransform.position = new Vector3(x, y, z);
+            playerTransform.rotation = Quaternion.Euler(0f, yaw, 0f);
+        }
+        return true;
+    }
+
+    public static void SaveInventoryState(string worldName, VoxelInventoryUI inventory, VoxelHotbarUI hotbar)
+    {
+        if (inventory == null) return;
+
+        string path = Path.Combine(GetWorldDir(worldName), "inventory.dat");
+        using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+        using (var bw = new BinaryWriter(fs))
+        {
+            bw.Write(hotbar != null ? hotbar.SelectedIndex : 0);
+            bw.Write(inventory.CreativeInfiniteMode);
+            bw.Write(VoxelInventoryUI.TotalSlots);
+
+            for (int i = 0; i < VoxelInventoryUI.TotalSlots; i++)
+            {
+                ItemStack stack = inventory.GetSlot(i);
+                bw.Write(stack.blockID);
+                bw.Write(stack.count);
+            }
+        }
+    }
+
+    public static bool LoadInventoryState(string worldName, VoxelInventoryUI inventory, VoxelHotbarUI hotbar)
+    {
+        if (inventory == null) return false;
+
+        string path = Path.Combine(GetWorldDir(worldName), "inventory.dat");
+        if (!File.Exists(path)) return false;
+
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read))
+        using (var br = new BinaryReader(fs))
+        {
+            int selectedIndex = br.ReadInt32();
+            bool creativeMode = br.ReadBoolean();
+            int slotCount = br.ReadInt32();
+
+            inventory.SetCreativeInfiniteMode(creativeMode);
+            int limit = Mathf.Min(slotCount, VoxelInventoryUI.TotalSlots);
+            for (int i = 0; i < limit; i++)
+            {
+                byte id = br.ReadByte();
+                int count = br.ReadInt32();
+                inventory.SetSlot(i, new ItemStack { blockID = id, count = count });
+            }
+
+            if (hotbar != null)
+                hotbar.SetSelectedIndex(selectedIndex);
+        }
+        return true;
+    }
+}

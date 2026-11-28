@@ -193,6 +193,14 @@ public class VoxelInventoryUI : MonoBehaviour
     public ItemStack GetSlot(int index)
         => (index >= 0 && index < TotalSlots) ? slots[index] : default;
 
+    public void SetSlot(int index, ItemStack stack)
+    {
+        if (index >= 0 && index < TotalSlots)
+            slots[index] = stack;
+    }
+
+    public void SetCreativeInfiniteMode(bool enabled) => CreativeInfiniteMode = enabled;
+
     public string GetBlockName(byte blockID)
         => catalog.TryGetValue(blockID, out BlockMeta meta) ? meta.name : string.Empty;
 

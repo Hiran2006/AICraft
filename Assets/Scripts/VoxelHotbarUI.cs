@@ -56,6 +56,12 @@ public class VoxelHotbarUI : MonoBehaviour
         return true;
     }
 
+    public void SetSelectedIndex(int index)
+    {
+        if (slotCount > 0)
+            SelectedIndex = ((index % slotCount) + slotCount) % slotCount;
+    }
+
     void Update()
     {
         if (inventoryUI == null && slots == null) return;

@@ -193,6 +193,31 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
     }
 }
 [BurstCompile]
+public struct OverlaySavedInteriorJob : IJob
+{
+    [ReadOnly] public NativeArray<byte> savedInterior;
+    public NativeArray<byte> paddedVoxels;
+    public int chunkSize;
+    public int paddedSize;
+
+    public void Execute()
+    {
+        int index = 0;
+        for (int y = 0; y < chunkSize; y++)
+        {
+            for (int z = 0; z < chunkSize; z++)
+            {
+                for (int x = 0; x < chunkSize; x++)
+                {
+                    int paddedIdx = (x + 1) + paddedSize * ((z + 1) + paddedSize * (y + 1));
+                    paddedVoxels[paddedIdx] = savedInterior[index++];
+                }
+            }
+        }
+    }
+}
+
+[BurstCompile]
 public struct ComputeChunkLightJob : IJob
 {
     [ReadOnly] public NativeArray<byte> paddedVoxels;

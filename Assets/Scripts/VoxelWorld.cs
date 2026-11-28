@@ -16,6 +16,7 @@ public class VoxelChunk
     public NativeArray<byte> PaddedVoxels;
     public NativeArray<byte> PaddedLight;
 
+    public bool IsModified { get; set; }
     public bool IsTerrainReady { get; private set; }
     public bool HasPendingJob { get; private set; }
     public JobHandle PendingHandle { get; private set; }
@@ -23,6 +24,7 @@ public class VoxelChunk
     private NativeList<VoxelVertex> pendingVerts;
     private NativeList<int> pendingOpaqueTris;
     private NativeList<int> pendingTransparentTris;
+    private NativeArray<byte> pendingSavedInterior;
 
     public VoxelChunk(Vector3Int coord, Material[] materials, Transform parent)
     {
@@ -64,33 +66,48 @@ public class VoxelChunk
         PaddedVoxels[px + PaddedSize * (pz + PaddedSize * py)] = val;
     }
 
-    public void BuildImmediate()
+    public void BuildImmediate(string worldName)
     {
         CompleteAndDisposePendingBuffers();
 
         var genJob = CreateTerrainJob();
-        JobHandle genHandle = genJob.Schedule(PaddedVoxels.Length, 64);
+        genJob.Schedule(PaddedVoxels.Length, 64).Complete();
 
-        var lightJob = CreateLightJob(false, false, false);
-        lightJob.Schedule(genHandle).Complete();
+        if (VoxelSaveSystem.LoadChunkInterior(worldName, this))
+            IsModified = true;
+
+        CreateLightJob(false, false, false).Schedule().Complete();
         IsTerrainReady = true;
 
         RebuildMeshImmediate();
     }
 
-    public void ScheduleBuildAsync()
+    public void ScheduleBuildAsync(NativeArray<byte> savedInterior = default)
     {
         CompleteAndDisposePendingBuffers();
 
         pendingVerts = new NativeList<VoxelVertex>(2048, Allocator.Persistent);
         pendingOpaqueTris = new NativeList<int>(3072, Allocator.Persistent);
         pendingTransparentTris = new NativeList<int>(512, Allocator.Persistent);
+        pendingSavedInterior = savedInterior;
 
         var genJob = CreateTerrainJob();
-        JobHandle genHandle = genJob.Schedule(PaddedVoxels.Length, 64);
+        JobHandle dep = genJob.Schedule(PaddedVoxels.Length, 64);
+
+        if (pendingSavedInterior.IsCreated)
+        {
+            var overlayJob = new OverlaySavedInteriorJob
+            {
+                savedInterior = pendingSavedInterior,
+                paddedVoxels = PaddedVoxels,
+                chunkSize = Size,
+                paddedSize = PaddedSize
+            };
+            dep = overlayJob.Schedule(dep);
+        }
 
         var lightJob = CreateLightJob(false, false, false);
-        JobHandle lightHandle = lightJob.Schedule(genHandle);
+        JobHandle lightHandle = lightJob.Schedule(dep);
 
         var meshJob = new PaddedGreedyMeshJob
         {
@@ -187,6 +204,7 @@ public class VoxelChunk
         if (pendingVerts.IsCreated) pendingVerts.Dispose();
         if (pendingOpaqueTris.IsCreated) pendingOpaqueTris.Dispose();
         if (pendingTransparentTris.IsCreated) pendingTransparentTris.Dispose();
+        if (pendingSavedInterior.IsCreated) pendingSavedInterior.Dispose();
     }
 
     private void UploadToUnityMesh(NativeArray<VoxelVertex> verts, NativeArray<int> opaqueTris, NativeArray<int> transparentTris)
@@ -249,6 +267,7 @@ public class VoxelWorld : MonoBehaviour
     public VoxelPlayerPhysics playerPhysics;
     public VoxelHotbarUI hotbarUI;
     public VoxelInventoryUI inventoryUI;
+    public string worldName = "DefaultWorld";
     private readonly Dictionary<Vector3Int, VoxelChunk> chunks = new Dictionary<Vector3Int, VoxelChunk>();
     private readonly Queue<Vector3Int> loadQueue = new Queue<Vector3Int>();
     private readonly HashSet<Vector3Int> queuedSet = new HashSet<Vector3Int>();
@@ -304,7 +323,10 @@ public class VoxelWorld : MonoBehaviour
         playerPhysics.IsBlockSolid = IsWorldBlockSolid;
         playerPhysics.IsBlockWater = IsWorldBlockWater;
 
-        // Build immediate spawn area synchronously so the player doesn't fall before chunks exist
+        VoxelSaveSystem.LoadPlayerState(worldName, playerPhysics.transform);
+        VoxelSaveSystem.LoadInventoryState(worldName, inventoryUI, hotbarUI);
+
+        // Build immediate spawn area synchronously around loaded/default player position
         Vector3Int startChunk = WorldToChunkCoord(Vector3Int.FloorToInt(playerPhysics.transform.position));
         BuildChunkColumnImmediate(startChunk.x, startChunk.z);
         for (int dx = -1; dx <= 1; dx++)
@@ -379,6 +401,9 @@ public class VoxelWorld : MonoBehaviour
         {
             VoxelChunk chunk = chunks[coord];
             pendingChunks.Remove(chunk);
+            chunk.CompleteAndDisposePendingBuffers();
+            if (chunk.IsModified)
+                VoxelSaveSystem.SaveChunk(worldName, chunk);
             chunk.Dispose();
             chunks.Remove(coord);
         }
@@ -424,6 +449,7 @@ public class VoxelWorld : MonoBehaviour
             if (chunk.TryFinishAsyncBuild())
             {
                 pendingChunks.RemoveAt(i);
+                StitchBordersWithLoadedNeighbors(chunk);
                 uploaded++;
             }
         }
@@ -443,15 +469,103 @@ public class VoxelWorld : MonoBehaviour
     {
         var chunk = new VoxelChunk(coord, chunkMaterials, transform);
         chunks[coord] = chunk;
-        chunk.BuildImmediate();
+        chunk.BuildImmediate(worldName);
+        StitchBordersWithLoadedNeighbors(chunk);
     }
 
     void ScheduleChunkAsync(Vector3Int coord)
     {
         var chunk = new VoxelChunk(coord, chunkMaterials, transform);
         chunks[coord] = chunk;
-        chunk.ScheduleBuildAsync();
+
+        NativeArray<byte> savedInterior = default;
+        if (VoxelSaveSystem.ChunkExistsOnDisk(worldName, coord))
+        {
+            const int interiorCount = VoxelChunk.Size * VoxelChunk.Size * VoxelChunk.Size;
+            savedInterior = new NativeArray<byte>(interiorCount, Allocator.Persistent);
+            if (VoxelSaveSystem.LoadChunkInteriorRaw(worldName, coord, savedInterior))
+            {
+                chunk.IsModified = true;
+            }
+            else
+            {
+                savedInterior.Dispose();
+                savedInterior = default;
+            }
+        }
+
+        chunk.ScheduleBuildAsync(savedInterior);
         pendingChunks.Add(chunk);
+    }
+
+    void StitchBordersWithLoadedNeighbors(VoxelChunk chunk)
+    {
+        bool selfModified = chunk.IsModified;
+        bool anySelfBorderUpdated = false;
+
+        for (int i = 0; i < CardinalOffsets.Length; i++)
+        {
+            Vector3Int offset = CardinalOffsets[i];
+            if (!chunks.TryGetValue(chunk.Coord + offset, out VoxelChunk neighbor) || !neighbor.IsTerrainReady)
+                continue;
+
+            if (!selfModified && !neighbor.IsModified)
+                continue;
+
+            neighbor.CompleteAndDisposePendingBuffers();
+            pendingChunks.Remove(neighbor);
+
+            int axis = offset.x != 0 ? 0 : (offset.y != 0 ? 1 : 2);
+            bool positive = (offset.x + offset.y + offset.z) > 0;
+            int cBorder = positive ? 17 : 0;
+            int cInner = positive ? 16 : 1;
+            int nBorder = positive ? 0 : 17;
+            int nInner = positive ? 1 : 16;
+
+            for (int a = 1; a <= 16; a++)
+            {
+                for (int b = 1; b <= 16; b++)
+                {
+                    byte nVox = GetPaddedVoxelByAxis(neighbor, axis, nInner, a, b);
+                    SetPaddedVoxelByAxis(chunk, axis, cBorder, a, b, nVox);
+
+                    if (selfModified)
+                    {
+                        byte cVox = GetPaddedVoxelByAxis(chunk, axis, cInner, a, b);
+                        SetPaddedVoxelByAxis(neighbor, axis, nBorder, a, b, cVox);
+                    }
+                }
+            }
+
+            if (neighbor.IsModified)
+                anySelfBorderUpdated = true;
+
+            if (selfModified)
+            {
+                bool hasTopNb = SyncLightBordersFromNeighbors(neighbor, false);
+                neighbor.RecomputeLightImmediate(true, hasTopNb, false);
+                neighbor.RebuildMeshImmediate();
+            }
+        }
+
+        if (anySelfBorderUpdated || selfModified)
+        {
+            bool hasTopSelf = SyncLightBordersFromNeighbors(chunk, false);
+            chunk.RecomputeLightImmediate(true, hasTopSelf, false);
+            chunk.RebuildMeshImmediate();
+        }
+    }
+
+    static byte GetPaddedVoxelByAxis(VoxelChunk c, int axis, int slice, int a, int b)
+        => axis == 0 ? c.GetLocal(slice - 1, a - 1, b - 1)
+         : axis == 1 ? c.GetLocal(a - 1, slice - 1, b - 1)
+                     : c.GetLocal(a - 1, b - 1, slice - 1);
+
+    static void SetPaddedVoxelByAxis(VoxelChunk c, int axis, int slice, int a, int b, byte val)
+    {
+        if (axis == 0) c.SetPadded(slice, a, b, val);
+        else if (axis == 1) c.SetPadded(a, slice, b, val);
+        else c.SetPadded(a, b, slice, val);
     }
 
     void HandleBlockInput()
@@ -563,6 +677,7 @@ public class VoxelWorld : MonoBehaviour
         Vector3Int local = WorldToLocalCoord(worldPos, chunkCoord);
         byte previousID = chunk.GetLocal(local.x, local.y, local.z);
         chunk.SetPadded(local.x + 1, local.y + 1, local.z + 1, blockID);
+        chunk.IsModified = true;
 
         SyncNeighborBordersOnly(chunkCoord, local.x, local.y, local.z, blockID);
 
@@ -717,9 +832,18 @@ public class VoxelWorld : MonoBehaviour
 
     void OnDestroy()
     {
+        if (playerPhysics != null)
+            VoxelSaveSystem.SavePlayerState(worldName, playerPhysics.transform);
+        VoxelSaveSystem.SaveInventoryState(worldName, inventoryUI, hotbarUI);
+
         pendingChunks.Clear();
         foreach (var chunk in chunks.Values)
+        {
+            chunk.CompleteAndDisposePendingBuffers();
+            if (chunk.IsModified)
+                VoxelSaveSystem.SaveChunk(worldName, chunk);
             chunk.Dispose();
+        }
         chunks.Clear();
         if (runtimeTexArray != null)
             Destroy(runtimeTexArray);
