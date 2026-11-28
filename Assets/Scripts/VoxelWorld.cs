@@ -15,6 +15,14 @@ public class VoxelChunk
     public Mesh Mesh;
     public NativeArray<byte> PaddedVoxels;
 
+    public bool IsTerrainReady { get; private set; }
+    public bool HasPendingJob { get; private set; }
+    public JobHandle PendingHandle { get; private set; }
+
+    private NativeList<VoxelVertex> pendingVerts;
+    private NativeList<int> pendingOpaqueTris;
+    private NativeList<int> pendingTransparentTris;
+
     public VoxelChunk(Vector3Int coord, Material[] materials, Transform parent)
     {
         Coord = coord;
@@ -43,8 +51,70 @@ public class VoxelChunk
         PaddedVoxels[px + PaddedSize * (pz + PaddedSize * py)] = val;
     }
 
+    public void BuildImmediate()
+    {
+        CompleteAndDisposePendingBuffers();
+
+        var genJob = CreateTerrainJob();
+        genJob.Schedule(PaddedVoxels.Length, 64).Complete();
+        IsTerrainReady = true;
+
+        RebuildMeshImmediate();
+    }
+
+    public void ScheduleBuildAsync()
+    {
+        CompleteAndDisposePendingBuffers();
+
+        pendingVerts = new NativeList<VoxelVertex>(2048, Allocator.Persistent);
+        pendingOpaqueTris = new NativeList<int>(3072, Allocator.Persistent);
+        pendingTransparentTris = new NativeList<int>(512, Allocator.Persistent);
+
+        var genJob = CreateTerrainJob();
+        JobHandle genHandle = genJob.Schedule(PaddedVoxels.Length, 64);
+
+        var meshJob = new PaddedGreedyMeshJob
+        {
+            paddedVoxels = PaddedVoxels,
+            chunkSize = Size,
+            paddedSize = PaddedSize,
+            vertices = pendingVerts,
+            opaqueTriangles = pendingOpaqueTris,
+            transparentTriangles = pendingTransparentTris
+        };
+
+        PendingHandle = meshJob.Schedule(genHandle);
+        HasPendingJob = true;
+    }
+
+    public bool TryFinishAsyncBuild()
+    {
+        if (!HasPendingJob || !PendingHandle.IsCompleted)
+            return false;
+
+        PendingHandle.Complete();
+        IsTerrainReady = true;
+        HasPendingJob = false;
+
+        UploadToUnityMesh(pendingVerts.AsArray(), pendingOpaqueTris.AsArray(), pendingTransparentTris.AsArray());
+        DisposePendingLists();
+        return true;
+    }
+
+    public void CompleteAndDisposePendingBuffers()
+    {
+        if (!HasPendingJob) return;
+
+        PendingHandle.Complete();
+        IsTerrainReady = true;
+        HasPendingJob = false;
+        DisposePendingLists();
+    }
+
     public void RebuildMeshImmediate()
     {
+        CompleteAndDisposePendingBuffers();
+
         var verts = new NativeList<VoxelVertex>(2048, Allocator.TempJob);
         var opaqueTris = new NativeList<int>(3072, Allocator.TempJob);
         var transparentTris = new NativeList<int>(512, Allocator.TempJob);
@@ -65,6 +135,20 @@ public class VoxelChunk
         verts.Dispose();
         opaqueTris.Dispose();
         transparentTris.Dispose();
+    }
+
+    GeneratePaddedTerrainJob CreateTerrainJob() => new GeneratePaddedTerrainJob
+    {
+        paddedVoxels = PaddedVoxels,
+        chunkOriginWorld = new int3(Coord.x * Size, Coord.y * Size, Coord.z * Size),
+        paddedSize = PaddedSize
+    };
+
+    void DisposePendingLists()
+    {
+        if (pendingVerts.IsCreated) pendingVerts.Dispose();
+        if (pendingOpaqueTris.IsCreated) pendingOpaqueTris.Dispose();
+        if (pendingTransparentTris.IsCreated) pendingTransparentTris.Dispose();
     }
 
     private void UploadToUnityMesh(NativeArray<VoxelVertex> verts, NativeArray<int> opaqueTris, NativeArray<int> transparentTris)
@@ -106,6 +190,7 @@ public class VoxelChunk
 
     public void Dispose()
     {
+        CompleteAndDisposePendingBuffers();
         if (PaddedVoxels.IsCreated) PaddedVoxels.Dispose();
         if (Mesh != null) Object.Destroy(Mesh);
         if (GameObject != null) Object.Destroy(GameObject);
@@ -118,7 +203,8 @@ public class VoxelWorld : MonoBehaviour
     public Material transparentMaterial;
     public int renderRadiusChunks = 5;
     public int verticalChunks = 3;
-    public int maxChunksGeneratedPerFrame = 3;
+    public int maxChunksGeneratedPerFrame = 4;
+    public int maxMeshUploadsPerFrame = 3;
     public Camera playerCamera;
     public VoxelPlayerPhysics playerPhysics;
     public VoxelHotbarUI hotbarUI;
@@ -126,6 +212,8 @@ public class VoxelWorld : MonoBehaviour
     private readonly Queue<Vector3Int> loadQueue = new Queue<Vector3Int>();
     private readonly HashSet<Vector3Int> queuedSet = new HashSet<Vector3Int>();
     private readonly List<Vector3Int> unloadBuffer = new List<Vector3Int>();
+    private readonly List<Vector2Int> columnsBuffer = new List<Vector2Int>();
+    private readonly List<VoxelChunk> pendingChunks = new List<VoxelChunk>();
 
     private Texture2DArray runtimeTexArray;
     private Material runtimeTransparentMaterial;
@@ -185,6 +273,7 @@ public class VoxelWorld : MonoBehaviour
     {
         UpdateStreamingQueue();
         ProcessChunkQueue();
+        ProcessPendingUploads();
         HandleBlockInput();
     }
 
@@ -195,24 +284,24 @@ public class VoxelWorld : MonoBehaviour
         lastPlayerChunk = playerChunk;
 
         // 1. Queue missing chunks inside renderRadiusChunks (closest columns first)
-        List<Vector2Int> columns = new List<Vector2Int>();
+        columnsBuffer.Clear();
         for (int dx = -renderRadiusChunks; dx <= renderRadiusChunks; dx++)
         {
             for (int dz = -renderRadiusChunks; dz <= renderRadiusChunks; dz++)
             {
                 if (dx * dx + dz * dz <= renderRadiusChunks * renderRadiusChunks)
-                    columns.Add(new Vector2Int(playerChunk.x + dx, playerChunk.z + dz));
+                    columnsBuffer.Add(new Vector2Int(playerChunk.x + dx, playerChunk.z + dz));
             }
         }
 
-        columns.Sort((a, b) =>
+        columnsBuffer.Sort((a, b) =>
         {
             int da = (a.x - playerChunk.x) * (a.x - playerChunk.x) + (a.y - playerChunk.z) * (a.y - playerChunk.z);
             int db = (b.x - playerChunk.x) * (b.x - playerChunk.x) + (b.y - playerChunk.z) * (b.y - playerChunk.z);
             return da.CompareTo(db);
         });
 
-        foreach (var col in columns)
+        foreach (var col in columnsBuffer)
         {
             for (int cy = 0; cy < verticalChunks; cy++)
             {
@@ -235,7 +324,9 @@ public class VoxelWorld : MonoBehaviour
 
         foreach (var coord in unloadBuffer)
         {
-            chunks[coord].Dispose();
+            VoxelChunk chunk = chunks[coord];
+            pendingChunks.Remove(chunk);
+            chunk.Dispose();
             chunks.Remove(coord);
         }
     }
@@ -243,14 +334,45 @@ public class VoxelWorld : MonoBehaviour
     void ProcessChunkQueue()
     {
         int count = 0;
+        int maxDistSq = (renderRadiusChunks + 2) * (renderRadiusChunks + 2);
         while (loadQueue.Count > 0 && count < maxChunksGeneratedPerFrame)
         {
             Vector3Int coord = loadQueue.Dequeue();
             queuedSet.Remove(coord);
 
             if (chunks.ContainsKey(coord)) continue;
-            CreateAndBuildChunk(coord);
+            int dx = coord.x - lastPlayerChunk.x;
+            int dz = coord.z - lastPlayerChunk.z;
+            if (dx * dx + dz * dz > maxDistSq) continue;
+
+            ScheduleChunkAsync(coord);
             count++;
+        }
+
+        if (count > 0)
+            JobHandle.ScheduleBatchedJobs();
+    }
+
+    void ProcessPendingUploads()
+    {
+        int uploaded = 0;
+        for (int i = pendingChunks.Count - 1; i >= 0; i--)
+        {
+            VoxelChunk chunk = pendingChunks[i];
+            if (!chunk.HasPendingJob)
+            {
+                pendingChunks.RemoveAt(i);
+                continue;
+            }
+
+            if (uploaded >= maxMeshUploadsPerFrame)
+                break;
+
+            if (chunk.TryFinishAsyncBuild())
+            {
+                pendingChunks.RemoveAt(i);
+                uploaded++;
+            }
         }
     }
 
@@ -260,23 +382,23 @@ public class VoxelWorld : MonoBehaviour
         {
             Vector3Int coord = new Vector3Int(cx, cy, cz);
             if (!chunks.ContainsKey(coord))
-                CreateAndBuildChunk(coord);
+                CreateAndBuildChunkImmediate(coord);
         }
     }
 
-    void CreateAndBuildChunk(Vector3Int coord)
+    void CreateAndBuildChunkImmediate(Vector3Int coord)
     {
         var chunk = new VoxelChunk(coord, chunkMaterials, transform);
         chunks[coord] = chunk;
+        chunk.BuildImmediate();
+    }
 
-        var genJob = new GeneratePaddedTerrainJob
-        {
-            paddedVoxels = chunk.PaddedVoxels,
-            chunkOriginWorld = new int3(coord.x * 16, coord.y * 16, coord.z * 16),
-            paddedSize = VoxelChunk.PaddedSize
-        };
-        genJob.Schedule(chunk.PaddedVoxels.Length, 64).Complete();
-        chunk.RebuildMeshImmediate();
+    void ScheduleChunkAsync(Vector3Int coord)
+    {
+        var chunk = new VoxelChunk(coord, chunkMaterials, transform);
+        chunks[coord] = chunk;
+        chunk.ScheduleBuildAsync();
+        pendingChunks.Add(chunk);
     }
 
     void HandleBlockInput()
@@ -354,7 +476,7 @@ public class VoxelWorld : MonoBehaviour
     public byte GetWorldBlock(Vector3Int worldPos)
     {
         Vector3Int chunkCoord = WorldToChunkCoord(worldPos);
-        if (!chunks.TryGetValue(chunkCoord, out VoxelChunk chunk))
+        if (!chunks.TryGetValue(chunkCoord, out VoxelChunk chunk) || !chunk.IsTerrainReady)
             return VoxelBlocks.Air;
 
         Vector3Int local = WorldToLocalCoord(worldPos, chunkCoord);
@@ -370,6 +492,9 @@ public class VoxelWorld : MonoBehaviour
         Vector3Int chunkCoord = WorldToChunkCoord(worldPos);
         if (!chunks.TryGetValue(chunkCoord, out VoxelChunk chunk))
             return;
+
+        chunk.CompleteAndDisposePendingBuffers();
+        pendingChunks.Remove(chunk);
 
         Vector3Int local = WorldToLocalCoord(worldPos, chunkCoord);
         chunk.SetPadded(local.x + 1, local.y + 1, local.z + 1, blockID);
@@ -392,6 +517,8 @@ public class VoxelWorld : MonoBehaviour
     {
         if (chunks.TryGetValue(neighborCoord, out VoxelChunk neighbor))
         {
+            neighbor.CompleteAndDisposePendingBuffers();
+            pendingChunks.Remove(neighbor);
             neighbor.SetPadded(px, py, pz, blockID);
             neighbor.RebuildMeshImmediate();
         }
@@ -409,8 +536,10 @@ public class VoxelWorld : MonoBehaviour
 
     void OnDestroy()
     {
+        pendingChunks.Clear();
         foreach (var chunk in chunks.Values)
             chunk.Dispose();
+        chunks.Clear();
         if (runtimeTexArray != null)
             Destroy(runtimeTexArray);
         if (runtimeTransparentMaterial != null)
