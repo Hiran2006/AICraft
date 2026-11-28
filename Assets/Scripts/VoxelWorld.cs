@@ -267,6 +267,7 @@ public class VoxelWorld : MonoBehaviour
     public VoxelPlayerPhysics playerPhysics;
     public VoxelHotbarUI hotbarUI;
     public VoxelInventoryUI inventoryUI;
+    public VoxelDayNightCycle dayNightCycle;
     public string worldName = "DefaultWorld";
     private readonly Dictionary<Vector3Int, VoxelChunk> chunks = new Dictionary<Vector3Int, VoxelChunk>();
     private readonly Queue<Vector3Int> loadQueue = new Queue<Vector3Int>();
@@ -319,6 +320,9 @@ public class VoxelWorld : MonoBehaviour
             hotbarUI = gameObject.AddComponent<VoxelHotbarUI>();
         hotbarUI.Initialize(runtimeTexArray, inventoryUI);
 
+        if (dayNightCycle == null)
+            dayNightCycle = gameObject.AddComponent<VoxelDayNightCycle>();
+
         lineMaterial = new Material(Shader.Find("Hidden/Internal-Colored"));
         playerPhysics.IsBlockSolid = IsWorldBlockSolid;
         playerPhysics.IsBlockWater = IsWorldBlockWater;
@@ -341,6 +345,19 @@ public class VoxelWorld : MonoBehaviour
         bool uiOpen = inventoryUI != null && inventoryUI.IsOpen;
         if (playerPhysics != null)
             playerPhysics.InputPaused = uiOpen;
+        if (dayNightCycle != null)
+        {
+            dayNightCycle.HideHUD = uiOpen;
+            if (playerPhysics != null)
+            {
+                Vector3Int p = Vector3Int.FloorToInt(playerPhysics.transform.position);
+                int biome = GeneratePaddedTerrainJob.GetBiome(p.x, p.z);
+                dayNightCycle.CurrentBiomeLabel = biome == GeneratePaddedTerrainJob.BiomeDesert ? "Desert"
+                    : biome == GeneratePaddedTerrainJob.BiomeSnow ? "Snowy Peaks"
+                    : biome == GeneratePaddedTerrainJob.BiomeForest ? "Forest"
+                    : "Plains";
+            }
+        }
 
         UpdateStreamingQueue();
         ProcessChunkQueue();

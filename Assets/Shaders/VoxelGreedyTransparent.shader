@@ -41,6 +41,9 @@ Shader "Custom/VoxelGreedyTransparent"
             };
 
             UNITY_DECLARE_TEX2DARRAY(_BlockTextures);
+            float _VoxelDayNightActive;
+            float4 _VoxelSkyAmbient;
+            float4 _VoxelSunColor;
 
             v2f vert(appdata v)
             {
@@ -65,11 +68,14 @@ Shader "Custom/VoxelGreedyTransparent"
                 float blockL = i.lightData.y;
                 float ao = i.lightData.z;
 
+                float3 skyColor = lerp(float3(0.40, 0.44, 0.51), _VoxelSkyAmbient.rgb * 1.06, _VoxelDayNightActive);
+                float3 sunColor = lerp(float3(0.75, 0.73, 0.68), _VoxelSunColor.rgb, _VoxelDayNightActive);
+
                 float3 n = normalize(i.normalWS) * (facing >= 0 ? 1.0 : -1.0);
                 float3 lightDir = normalize(_WorldSpaceLightPos0.xyz);
                 float ndotl = saturate(dot(n, lightDir));
-                float3 skyAmbient = float3(0.40, 0.44, 0.51) * max(sky, 0.16);
-                float3 sunContrib = float3(0.75, 0.73, 0.68) * ndotl * sky;
+                float3 skyAmbient = skyColor * max(sky, 0.16);
+                float3 sunContrib = sunColor * ndotl * sky;
                 float3 blockGlow = float3(1.00, 0.76, 0.42) * (blockL * blockL * 1.15 + blockL * 0.28);
                 float3 lighting = (skyAmbient + sunContrib + blockGlow) * ao;
 

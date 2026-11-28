@@ -6,10 +6,11 @@ public static class VoxelTextureBuilder
     // 0: Grass Top | 1: Grass Side | 2: Dirt | 3: Stone | 4: Oak Log Side
     // 5: Oak Log Top | 6: Oak Leaves | 7: Coal Ore | 8: Iron Ore | 9: Water | 10: Glass
     // 11: Oak Planks | 12: Stone Bricks | 13: Glowstone
+    // 14: Sand | 15: Sandstone | 16: Snow | 17: Cactus Side | 18: Cactus Top
     public static Texture2DArray BuildDefaultTextureArray()
     {
         const int size = 16;
-        Texture2DArray texArray = new Texture2DArray(size, size, 14, TextureFormat.RGBA32, true)
+        Texture2DArray texArray = new Texture2DArray(size, size, 19, TextureFormat.RGBA32, true)
         {
             filterMode = FilterMode.Point,
             wrapMode = TextureWrapMode.Repeat
@@ -29,6 +30,11 @@ public static class VoxelTextureBuilder
         Color[] oakPlanks = new Color[size * size];
         Color[] stoneBricks = new Color[size * size];
         Color[] glowstone = new Color[size * size];
+        Color[] sand = new Color[size * size];
+        Color[] sandstone = new Color[size * size];
+        Color[] snow = new Color[size * size];
+        Color[] cactusSide = new Color[size * size];
+        Color[] cactusTop = new Color[size * size];
 
         System.Random rng = new System.Random(42);
 
@@ -103,6 +109,29 @@ public static class VoxelTextureBuilder
                     glowstone[i] = new Color(1.00f, 0.92f + grain * 0.3f, 0.56f + grain * 0.4f);
                 else
                     glowstone[i] = new Color(0.86f + grain * 0.5f, 0.64f + grain * 0.5f, 0.25f + grain * 0.4f);
+
+                // Warm desert sand
+                sand[i] = new Color(0.86f + grain * 0.7f, 0.79f + grain * 0.6f, 0.55f + grain * 0.5f);
+
+                // Layered sandstone strata
+                float strata = (y % 4 == 0) ? -0.06f : ((y / 4) % 2 == 0 ? 0.03f : -0.02f);
+                sandstone[i] = new Color(0.80f + strata + grain * 0.5f, 0.72f + strata + grain * 0.5f, 0.50f + strata + grain * 0.4f);
+
+                // Crisp alpine snow
+                snow[i] = new Color(0.92f + grain * 0.35f, 0.95f + grain * 0.35f, 0.98f + grain * 0.25f);
+
+                // Ribbed cactus with small light spines
+                bool isRib = (x % 4 == 0);
+                bool isSpine = isRib && ((y + x) % 5 == 0);
+                if (isSpine)
+                    cactusSide[i] = new Color(0.84f, 0.88f, 0.76f);
+                else
+                    cactusSide[i] = new Color(0.14f + (isRib ? -0.05f : 0.02f) + grain * 0.4f, 0.50f + (isRib ? -0.08f : 0.04f) + grain * 0.4f, 0.16f + grain * 0.3f);
+
+                float cDist = Mathf.Max(Mathf.Abs(x - 7.5f), Mathf.Abs(y - 7.5f));
+                cactusTop[i] = cDist > 5.8f
+                    ? new Color(0.11f + grain * 0.3f, 0.40f + grain * 0.3f, 0.13f + grain * 0.3f)
+                    : new Color(0.24f + grain * 0.4f, 0.58f + grain * 0.4f, 0.22f + grain * 0.4f);
             }
         }
 
@@ -120,6 +149,11 @@ public static class VoxelTextureBuilder
         texArray.SetPixels(oakPlanks, 11);
         texArray.SetPixels(stoneBricks, 12);
         texArray.SetPixels(glowstone, 13);
+        texArray.SetPixels(sand, 14);
+        texArray.SetPixels(sandstone, 15);
+        texArray.SetPixels(snow, 16);
+        texArray.SetPixels(cactusSide, 17);
+        texArray.SetPixels(cactusTop, 18);
         texArray.Apply(true);
 
         return texArray;

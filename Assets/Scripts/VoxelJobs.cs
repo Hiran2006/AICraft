@@ -19,6 +19,10 @@ public static class VoxelBlocks
     public const byte OakPlanks = 10;
     public const byte StoneBricks = 11;
     public const byte Glowstone = 12;
+    public const byte Sand = 13;
+    public const byte Sandstone = 14;
+    public const byte Snow = 15;
+    public const byte Cactus = 16;
 
     public static bool IsTransparent(byte id) => id == Water || id == Glass;
     public static bool IsOpaque(byte id) => id != Air && !IsTransparent(id);
@@ -62,14 +66,15 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
         }
 
         int surfaceY = GetSurfaceHeight(wx, wz);
+        int biome = GetBiome(wx, wz);
 
-        // Above ground: check deterministic tree structures, otherwise fill sea-level basins with water
+        // Above ground: check deterministic trees/cacti, otherwise fill sea-level basins with water
         if (wy > surfaceY)
         {
-            byte treeVoxel = SampleTreeVoxel(wx, wy, wz);
-            if (treeVoxel != VoxelBlocks.Air)
+            byte structVoxel = SampleSurfaceStructureVoxel(wx, wy, wz);
+            if (structVoxel != VoxelBlocks.Air)
             {
-                paddedVoxels[index] = treeVoxel;
+                paddedVoxels[index] = structVoxel;
                 return;
             }
 
@@ -93,14 +98,21 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
             return;
         }
 
-        // Solid ground layers + underground ore pockets
+        // Biome-aware surface and sub-surface stratigraphy
         if (wy == surfaceY)
         {
-            paddedVoxels[index] = (surfaceY >= SeaLevel) ? VoxelBlocks.Grass : VoxelBlocks.Dirt;
+            if (biome == BiomeDesert)
+                paddedVoxels[index] = VoxelBlocks.Sand;
+            else if (biome == BiomeSnow && surfaceY >= SeaLevel)
+                paddedVoxels[index] = VoxelBlocks.Snow;
+            else if (surfaceY <= SeaLevel + 1)
+                paddedVoxels[index] = (surfaceY >= SeaLevel - 1) ? VoxelBlocks.Sand : VoxelBlocks.Dirt;
+            else
+                paddedVoxels[index] = VoxelBlocks.Grass;
         }
         else if (wy >= surfaceY - 3)
         {
-            paddedVoxels[index] = VoxelBlocks.Dirt;
+            paddedVoxels[index] = (biome == BiomeDesert) ? VoxelBlocks.Sandstone : VoxelBlocks.Dirt;
         }
         else
         {
@@ -126,18 +138,43 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
         }
     }
 
+    public const int BiomePlains = 0;
+    public const int BiomeForest = 1;
+    public const int BiomeDesert = 2;
+    public const int BiomeSnow = 3;
+
+    public static int GetBiome(int wx, int wz)
+    {
+        float temp = noise.snoise(new float2(wx * 0.0065f + 123.4f, wz * 0.0065f + 567.8f));
+        float moist = noise.snoise(new float2(wx * 0.0075f - 432.1f, wz * 0.0075f + 219.3f));
+
+        if (temp > 0.28f) return BiomeDesert;
+        if (temp < -0.25f) return BiomeSnow;
+        if (moist > 0.14f) return BiomeForest;
+        return BiomePlains;
+    }
+
     public static int GetSurfaceHeight(int wx, int wz)
     {
         float n1 = noise.snoise(new float2(wx * 0.02f, wz * 0.02f)) * 12f;
         float n2 = noise.snoise(new float2(wx * 0.07f, wz * 0.07f)) * 3f;
-        return (int)math.floor(18f + n1 + n2);
+        float temp = noise.snoise(new float2(wx * 0.0065f + 123.4f, wz * 0.0065f + 567.8f));
+
+        // Smoothly elevate cold snowy peaks while softening desert dunes
+        float snowBoost = math.saturate((-temp - 0.20f) * 3.0f) * 8f;
+        float desertFlatten = math.saturate((temp - 0.22f) * 3.0f) * 0.45f;
+        float heightScale = 1f - desertFlatten;
+
+        return (int)math.floor(18f + (n1 + n2) * heightScale + snowBoost);
     }
 
-    static bool HasTreeRootAt(int tx, int tz)
+    static bool HasTreeRootAt(int tx, int tz, int biome)
     {
-        // Deterministic spatial hash with spacing check
+        if (biome == BiomeDesert) return false;
+
         uint h = math.hash(new int2(tx, tz));
-        if ((h & 63u) != 0u) return false; // ~1.56% chance
+        uint mask = (biome == BiomeForest) ? 15u : ((biome == BiomeSnow) ? 127u : 63u);
+        if ((h & mask) != 0u) return false;
 
         // Suppress neighbors within 2 blocks so trunks never merge
         for (int dx = -2; dx <= 2; dx++)
@@ -145,25 +182,49 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
             for (int dz = -2; dz <= 2; dz++)
             {
                 if (dx == 0 && dz == 0) continue;
+                int nbBiome = GetBiome(tx + dx, tz + dz);
+                if (nbBiome == BiomeDesert) continue;
+                uint nbMask = (nbBiome == BiomeForest) ? 15u : ((nbBiome == BiomeSnow) ? 127u : 63u);
                 uint nh = math.hash(new int2(tx + dx, tz + dz));
-                if ((nh & 63u) == 0u && nh < h) return false;
+                if ((nh & nbMask) == 0u && nh < h) return false;
             }
         }
         return true;
     }
 
-    static byte SampleTreeVoxel(int wx, int wy, int wz)
+    static bool HasCactusAt(int wx, int wz)
     {
+        if (GetBiome(wx, wz) != BiomeDesert) return false;
+        uint h = math.hash(new int2(wx * 13 + 7, wz * 17 + 11));
+        return (h & 63u) == 0u;
+    }
+
+    static byte SampleSurfaceStructureVoxel(int wx, int wy, int wz)
+    {
+        // Desert cacti (single column 2..3 blocks tall)
+        if (HasCactusAt(wx, wz))
+        {
+            int rootY = GetSurfaceHeight(wx, wz);
+            if (rootY > SeaLevel)
+            {
+                int cactusH = 2 + (int)(math.hash(new int2(wx, wz)) % 2u);
+                if (wy > rootY && wy <= rootY + cactusH)
+                    return VoxelBlocks.Cactus;
+            }
+        }
+
+        // Oak trees
         for (int dx = -2; dx <= 2; dx++)
         {
             for (int dz = -2; dz <= 2; dz++)
             {
                 int tx = wx + dx;
                 int tz = wz + dz;
-                if (!HasTreeRootAt(tx, tz)) continue;
+                int biome = GetBiome(tx, tz);
+                if (!HasTreeRootAt(tx, tz, biome)) continue;
 
                 int rootY = GetSurfaceHeight(tx, tz);
-                if (rootY <= SeaLevel) continue;
+                if (rootY <= SeaLevel || (biome == BiomeSnow && rootY > 28)) continue;
 
                 int trunkHeight = 4 + (int)(math.hash(new int2(tx * 3, tz * 7)) % 3u); // 4..6 blocks tall
                 int canopyBase = rootY + trunkHeight - 2;
@@ -171,7 +232,7 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
 
                 // Trunk column (overrides leaves at center)
                 if (dx == 0 && dz == 0 && wy > rootY && wy <= rootY + trunkHeight)
-                    return 4; // Oak Log
+                    return VoxelBlocks.OakLog;
 
                 // Leaf canopy
                 if (wy >= canopyBase && wy <= canopyTop)
@@ -181,15 +242,14 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
                     int adz = math.abs(dz);
                     if (adx <= radius && adz <= radius)
                     {
-                        // Trim outer corners on top/bottom canopy layers for rounded silhouette
                         if ((wy == canopyBase || wy == canopyTop) && adx == radius && adz == radius)
                             continue;
-                        return 5; // Oak Leaves
+                        return VoxelBlocks.OakLeaves;
                     }
                 }
             }
         }
-        return 0;
+        return VoxelBlocks.Air;
     }
 }
 [BurstCompile]
@@ -623,6 +683,14 @@ public struct PaddedGreedyMeshJob : IJob
                 return 13; // Slice 12: Stone Bricks
             case VoxelBlocks.Glowstone:
                 return 14; // Slice 13: Glowstone
+            case VoxelBlocks.Sand:
+                return 15; // Slice 14: Sand
+            case VoxelBlocks.Sandstone:
+                return 16; // Slice 15: Sandstone
+            case VoxelBlocks.Snow:
+                return 17; // Slice 16: Snow
+            case VoxelBlocks.Cactus:
+                return (axis == 1) ? 19 : 18; // Slice 18: Cactus Top/Bottom | Slice 17: Cactus Side
             default:
                 return 4; // Fallback: Stone
         }
