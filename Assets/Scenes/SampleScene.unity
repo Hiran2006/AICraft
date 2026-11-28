@@ -515,9 +515,12 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::VoxelWorld
   chunkMaterial: {fileID: 2100000, guid: 2ba45707b2529fc44ba4bbe021eb63bb, type: 2}
   renderRadiusChunks: 4
-  verticalChunks: 3
+  verticalChunks: 4
+  maxChunksGeneratedPerFrame: 3
   playerCamera: {fileID: 330585545}
   playerPhysics: {fileID: 1341786525}
+  hotbarUI: {fileID: 0}
+  worldName: DefaultWorld
 --- !u!4 &2056538302
 Transform:
   m_ObjectHideFlags: 0

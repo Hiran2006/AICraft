@@ -29,55 +29,134 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
         int wy = chunkOriginWorld.y + (y - 1);
         int wz = chunkOriginWorld.z + (z - 1);
 
-        // Solid bedrock floor at Y <= 0
         if (wy <= 0)
         {
-            paddedVoxels[index] = 3; // Stone
+            paddedVoxels[index] = 3; // Stone bedrock
             return;
         }
 
-        // 2D Surface heightmap
-        float n1 = noise.snoise(new float2(wx * 0.02f, wz * 0.02f)) * 12f;
-        float n2 = noise.snoise(new float2(wx * 0.07f, wz * 0.07f)) * 3f;
-        int surfaceY = (int)math.floor(18f + n1 + n2);
+        int surfaceY = GetSurfaceHeight(wx, wz);
 
+        // Above ground: check deterministic tree structures
         if (wy > surfaceY)
         {
-            paddedVoxels[index] = 0; // Air
+            paddedVoxels[index] = SampleTreeVoxel(wx, wy, wz);
             return;
         }
 
-        // 3D Cave Carving (Cheese Caverns + Spaghetti Tunnels)
+        // Underground 3D caves
         float3 cavePos = new float3(wx * 0.045f, wy * 0.065f, wz * 0.045f);
-
-        // 1. Large cavern pockets
         float cheese = noise.snoise(cavePos * 0.75f);
-
-        // 2. Winding tunnels (carves where two noise fields both approach 0)
         float tunnelA = math.abs(noise.snoise(cavePos + new float3(31.4f, 17.2f, 53.8f)));
         float tunnelB = math.abs(noise.snoise(cavePos * 1.15f + new float3(91.7f, 42.1f, 11.3f)));
         bool isTunnel = (tunnelA + tunnelB) < 0.14f;
 
-        // Taper cave threshold near the surface so hills stay mostly intact
         float surfaceDepth = surfaceY - wy;
         float cheeseThreshold = (surfaceDepth < 4f) ? 0.68f : 0.48f;
 
         if (cheese > cheeseThreshold || (isTunnel && surfaceDepth > 2f))
         {
-            paddedVoxels[index] = 0; // Carved cave air
+            paddedVoxels[index] = 0; // Cave air
             return;
         }
 
-        // Solid stratigraphy layers
+        // Solid ground layers + underground ore pockets
         if (wy == surfaceY)
+        {
             paddedVoxels[index] = 1; // Grass
+        }
         else if (wy >= surfaceY - 3)
+        {
             paddedVoxels[index] = 2; // Dirt
+        }
         else
+        {
+            float3 orePos = new float3(wx * 0.16f, wy * 0.16f, wz * 0.16f);
+            float coalNoise = noise.snoise(orePos + new float3(12.3f, 45.6f, 78.9f));
+            if (coalNoise > 0.66f)
+            {
+                paddedVoxels[index] = 6; // Coal Ore
+                return;
+            }
+
+            if (wy < 22)
+            {
+                float ironNoise = noise.snoise(orePos * 1.2f + new float3(98.7f, 65.4f, 32.1f));
+                if (ironNoise > 0.70f)
+                {
+                    paddedVoxels[index] = 7; // Iron Ore
+                    return;
+                }
+            }
+
             paddedVoxels[index] = 3; // Stone
+        }
+    }
+
+    static int GetSurfaceHeight(int wx, int wz)
+    {
+        float n1 = noise.snoise(new float2(wx * 0.02f, wz * 0.02f)) * 12f;
+        float n2 = noise.snoise(new float2(wx * 0.07f, wz * 0.07f)) * 3f;
+        return (int)math.floor(18f + n1 + n2);
+    }
+
+    static bool HasTreeRootAt(int tx, int tz)
+    {
+        // Deterministic spatial hash with spacing check
+        uint h = math.hash(new int2(tx, tz));
+        if ((h & 63u) != 0u) return false; // ~1.56% chance
+
+        // Suppress neighbors within 2 blocks so trunks never merge
+        for (int dx = -2; dx <= 2; dx++)
+        {
+            for (int dz = -2; dz <= 2; dz++)
+            {
+                if (dx == 0 && dz == 0) continue;
+                uint nh = math.hash(new int2(tx + dx, tz + dz));
+                if ((nh & 63u) == 0u && nh < h) return false;
+            }
+        }
+        return true;
+    }
+
+    static byte SampleTreeVoxel(int wx, int wy, int wz)
+    {
+        for (int dx = -2; dx <= 2; dx++)
+        {
+            for (int dz = -2; dz <= 2; dz++)
+            {
+                int tx = wx + dx;
+                int tz = wz + dz;
+                if (!HasTreeRootAt(tx, tz)) continue;
+
+                int rootY = GetSurfaceHeight(tx, tz);
+                int trunkHeight = 4 + (int)(math.hash(new int2(tx * 3, tz * 7)) % 3u); // 4..6 blocks tall
+                int canopyBase = rootY + trunkHeight - 2;
+                int canopyTop = rootY + trunkHeight + 1;
+
+                // Trunk column (overrides leaves at center)
+                if (dx == 0 && dz == 0 && wy > rootY && wy <= rootY + trunkHeight)
+                    return 4; // Oak Log
+
+                // Leaf canopy
+                if (wy >= canopyBase && wy <= canopyTop)
+                {
+                    int radius = (wy == canopyTop) ? 1 : 2;
+                    int adx = math.abs(dx);
+                    int adz = math.abs(dz);
+                    if (adx <= radius && adz <= radius)
+                    {
+                        // Trim outer corners on top/bottom canopy layers for rounded silhouette
+                        if ((wy == canopyBase || wy == canopyTop) && adx == radius && adz == radius)
+                            continue;
+                        return 5; // Oak Leaves
+                    }
+                }
+            }
+        }
+        return 0;
     }
 }
-
 [BurstCompile]
 public struct PaddedGreedyMeshJob : IJob
 {
@@ -184,14 +263,27 @@ public struct PaddedGreedyMeshJob : IJob
 
     int EncodeFaceKey(byte blockID, int axis, bool positive)
     {
-        if (blockID == 1)
+        switch (blockID)
         {
-            if (axis == 1 && positive) return 1;  // Slice 0: Grass Top
-            if (axis == 1 && !positive) return 3; // Slice 2: Dirt Bottom
-            return 2;                             // Slice 1: Grass Side
+            case 1: // Grass
+                if (axis == 1 && positive) return 1;  // Slice 0: Grass Top
+                if (axis == 1 && !positive) return 3; // Slice 2: Dirt Bottom
+                return 2;                             // Slice 1: Grass Side
+            case 2: // Dirt
+                return 3; // Slice 2: Dirt
+            case 3: // Stone
+                return 4; // Slice 3: Stone
+            case 4: // Oak Log
+                return (axis == 1) ? 6 : 5; // Slice 5: Log Top/Bottom | Slice 4: Log Side
+            case 5: // Oak Leaves
+                return 7; // Slice 6: Oak Leaves
+            case 6: // Coal Ore
+                return 8; // Slice 7: Coal Ore
+            case 7: // Iron Ore
+                return 9; // Slice 8: Iron Ore
+            default:
+                return 4; // Fallback: Stone
         }
-        if (blockID == 2) return 3; // Slice 2: Dirt
-        return 4;                   // Slice 3: Stone
     }
 
     void AddQuad(int3 origin, int3 du, int3 dv, int axis, bool frontFace, int texIndex)

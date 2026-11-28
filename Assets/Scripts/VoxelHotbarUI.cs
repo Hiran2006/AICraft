@@ -26,13 +26,17 @@ public class VoxelHotbarUI : MonoBehaviour
     {
         slots = new HotbarSlot[slotCount];
 
-        // Populate available block types (Slice 1 = Grass Side, Slice 2 = Dirt, Slice 3 = Stone)
+        // Populate available block types
         slots[0] = new HotbarSlot { name = "Grass", blockID = 1, icon = ExtractSliceIcon(blockTextures, 1) };
         slots[1] = new HotbarSlot { name = "Dirt", blockID = 2, icon = ExtractSliceIcon(blockTextures, 2) };
         slots[2] = new HotbarSlot { name = "Stone", blockID = 3, icon = ExtractSliceIcon(blockTextures, 3) };
+        slots[3] = new HotbarSlot { name = "Oak Log", blockID = 4, icon = ExtractSliceIcon(blockTextures, 4) };
+        slots[4] = new HotbarSlot { name = "Oak Leaves", blockID = 5, icon = ExtractSliceIcon(blockTextures, 6) };
+        slots[5] = new HotbarSlot { name = "Coal Ore", blockID = 6, icon = ExtractSliceIcon(blockTextures, 7) };
+        slots[6] = new HotbarSlot { name = "Iron Ore", blockID = 7, icon = ExtractSliceIcon(blockTextures, 8) };
 
         // Leave remaining slots empty (blockID = 0) until more blocks are added
-        for (int i = 3; i < slotCount; i++)
+        for (int i = 7; i < slotCount; i++)
             slots[i] = new HotbarSlot { name = "", blockID = 0, icon = null };
 
         bgTex = MakeSolidTex(new Color(0.08f, 0.08f, 0.08f, 0.78f));

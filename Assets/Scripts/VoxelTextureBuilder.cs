@@ -2,12 +2,10 @@ using UnityEngine;
 
 public static class VoxelTextureBuilder
 {
-    // Builds a 16x16 crisp pixel-art Texture2DArray in memory:
-    // Slice 0: Grass Top | Slice 1: Grass Side | Slice 2: Dirt | Slice 3: Stone
     public static Texture2DArray BuildDefaultTextureArray()
     {
         const int size = 16;
-        Texture2DArray texArray = new Texture2DArray(size, size, 4, TextureFormat.RGBA32, true)
+        Texture2DArray texArray = new Texture2DArray(size, size, 9, TextureFormat.RGBA32, true)
         {
             filterMode = FilterMode.Point,
             wrapMode = TextureWrapMode.Repeat
@@ -17,6 +15,11 @@ public static class VoxelTextureBuilder
         Color[] grassSide = new Color[size * size];
         Color[] dirt = new Color[size * size];
         Color[] stone = new Color[size * size];
+        Color[] logSide = new Color[size * size];
+        Color[] logTop = new Color[size * size];
+        Color[] leaves = new Color[size * size];
+        Color[] coalOre = new Color[size * size];
+        Color[] ironOre = new Color[size * size];
 
         System.Random rng = new System.Random(42);
 
@@ -35,6 +38,26 @@ public static class VoxelTextureBuilder
                 dirt[i] = dCol;
                 stone[i] = sCol;
                 grassSide[i] = (y >= size - 3 - (x % 2)) ? gCol : dCol;
+
+                // Oak bark (vertical stripes) & tree rings
+                float barkStreak = ((x % 3 == 0) ? -0.08f : 0.03f) + grain * 0.5f;
+                logSide[i] = new Color(0.36f + barkStreak, 0.24f + barkStreak * 0.8f, 0.12f + barkStreak * 0.5f);
+
+                float distCenter = Mathf.Max(Mathf.Abs(x - 7.5f), Mathf.Abs(y - 7.5f));
+                bool isBarkRing = distCenter > 6.2f;
+                bool isInnerRing = Mathf.Abs(distCenter - 3.5f) < 0.8f;
+                logTop[i] = isBarkRing
+                    ? new Color(0.34f + grain, 0.22f + grain, 0.11f + grain)
+                    : new Color((isInnerRing ? 0.52f : 0.64f) + grain, (isInnerRing ? 0.38f : 0.48f) + grain, (isInnerRing ? 0.21f : 0.28f) + grain);
+
+                // Dense leafy foliage
+                float leafShade = ((x + y) % 2 == 0 ? 0.05f : -0.05f) + grain;
+                leaves[i] = new Color(0.18f + leafShade, 0.48f + leafShade, 0.14f + leafShade);
+
+                // Ore flecks embedded in stone
+                bool isOreSpeck = ((x * 7 + y * 13) % 19 < 4) && x > 1 && x < 14 && y > 1 && y < 14;
+                coalOre[i] = isOreSpeck ? new Color(0.12f + grain * 0.3f, 0.12f + grain * 0.3f, 0.14f + grain * 0.3f) : sCol;
+                ironOre[i] = isOreSpeck ? new Color(0.82f + grain * 0.5f, 0.66f + grain * 0.5f, 0.53f + grain * 0.5f) : sCol;
             }
         }
 
@@ -42,6 +65,11 @@ public static class VoxelTextureBuilder
         texArray.SetPixels(grassSide, 1);
         texArray.SetPixels(dirt, 2);
         texArray.SetPixels(stone, 3);
+        texArray.SetPixels(logSide, 4);
+        texArray.SetPixels(logTop, 5);
+        texArray.SetPixels(leaves, 6);
+        texArray.SetPixels(coalOre, 7);
+        texArray.SetPixels(ironOre, 8);
         texArray.Apply(true);
 
         return texArray;
