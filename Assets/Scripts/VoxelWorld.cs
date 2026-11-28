@@ -14,6 +14,7 @@ public class VoxelChunk
     public GameObject GameObject;
     public Mesh Mesh;
     public NativeArray<byte> PaddedVoxels;
+    public NativeArray<byte> PaddedLight;
 
     public bool IsTerrainReady { get; private set; }
     public bool HasPendingJob { get; private set; }
@@ -37,13 +38,25 @@ public class VoxelChunk
         Mesh = new Mesh { indexFormat = IndexFormat.UInt32 };
         filter.sharedMesh = Mesh;
 
-        PaddedVoxels = new NativeArray<byte>(PaddedSize * PaddedSize * PaddedSize, Allocator.Persistent);
+        int paddedLen = PaddedSize * PaddedSize * PaddedSize;
+        PaddedVoxels = new NativeArray<byte>(paddedLen, Allocator.Persistent);
+        PaddedLight = new NativeArray<byte>(paddedLen, Allocator.Persistent);
     }
 
     public byte GetLocal(int x, int y, int z)
     {
         int px = x + 1, py = y + 1, pz = z + 1;
         return PaddedVoxels[px + PaddedSize * (pz + PaddedSize * py)];
+    }
+
+    public byte GetPaddedLight(int px, int py, int pz)
+    {
+        return PaddedLight[px + PaddedSize * (pz + PaddedSize * py)];
+    }
+
+    public void SetPaddedLight(int px, int py, int pz, byte val)
+    {
+        PaddedLight[px + PaddedSize * (pz + PaddedSize * py)] = val;
     }
 
     public void SetPadded(int px, int py, int pz, byte val)
@@ -56,7 +69,10 @@ public class VoxelChunk
         CompleteAndDisposePendingBuffers();
 
         var genJob = CreateTerrainJob();
-        genJob.Schedule(PaddedVoxels.Length, 64).Complete();
+        JobHandle genHandle = genJob.Schedule(PaddedVoxels.Length, 64);
+
+        var lightJob = CreateLightJob(false, false, false);
+        lightJob.Schedule(genHandle).Complete();
         IsTerrainReady = true;
 
         RebuildMeshImmediate();
@@ -73,9 +89,13 @@ public class VoxelChunk
         var genJob = CreateTerrainJob();
         JobHandle genHandle = genJob.Schedule(PaddedVoxels.Length, 64);
 
+        var lightJob = CreateLightJob(false, false, false);
+        JobHandle lightHandle = lightJob.Schedule(genHandle);
+
         var meshJob = new PaddedGreedyMeshJob
         {
             paddedVoxels = PaddedVoxels,
+            paddedLight = PaddedLight,
             chunkSize = Size,
             paddedSize = PaddedSize,
             vertices = pendingVerts,
@@ -83,8 +103,14 @@ public class VoxelChunk
             transparentTriangles = pendingTransparentTris
         };
 
-        PendingHandle = meshJob.Schedule(genHandle);
+        PendingHandle = meshJob.Schedule(lightHandle);
         HasPendingJob = true;
+    }
+
+    public void RecomputeLightImmediate(bool seedFromBorder, bool hasTopNeighborLight, bool clearBlockLight)
+    {
+        CompleteAndDisposePendingBuffers();
+        CreateLightJob(seedFromBorder, hasTopNeighborLight, clearBlockLight).Schedule().Complete();
     }
 
     public bool TryFinishAsyncBuild()
@@ -122,6 +148,7 @@ public class VoxelChunk
         var meshJob = new PaddedGreedyMeshJob
         {
             paddedVoxels = PaddedVoxels,
+            paddedLight = PaddedLight,
             chunkSize = Size,
             paddedSize = PaddedSize,
             vertices = verts,
@@ -142,6 +169,17 @@ public class VoxelChunk
         paddedVoxels = PaddedVoxels,
         chunkOriginWorld = new int3(Coord.x * Size, Coord.y * Size, Coord.z * Size),
         paddedSize = PaddedSize
+    };
+
+    ComputeChunkLightJob CreateLightJob(bool seedFromBorder, bool hasTopNeighborLight, bool clearBlockLight) => new ComputeChunkLightJob
+    {
+        paddedVoxels = PaddedVoxels,
+        paddedLight = PaddedLight,
+        chunkOriginWorld = new int3(Coord.x * Size, Coord.y * Size, Coord.z * Size),
+        paddedSize = PaddedSize,
+        seedFromBorder = seedFromBorder,
+        hasTopNeighborLight = hasTopNeighborLight,
+        clearBlockLightBeforeSeed = clearBlockLight
     };
 
     void DisposePendingLists()
@@ -165,7 +203,8 @@ public class VoxelChunk
             new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
             new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3),
             new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2),
-            new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 1)
+            new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 1),
+            new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 3)
         };
 
         meshData.SetVertexBufferParams(verts.Length, layout);
@@ -192,6 +231,7 @@ public class VoxelChunk
     {
         CompleteAndDisposePendingBuffers();
         if (PaddedVoxels.IsCreated) PaddedVoxels.Dispose();
+        if (PaddedLight.IsCreated) PaddedLight.Dispose();
         if (Mesh != null) Object.Destroy(Mesh);
         if (GameObject != null) Object.Destroy(GameObject);
     }
@@ -521,31 +561,148 @@ public class VoxelWorld : MonoBehaviour
         pendingChunks.Remove(chunk);
 
         Vector3Int local = WorldToLocalCoord(worldPos, chunkCoord);
+        byte previousID = chunk.GetLocal(local.x, local.y, local.z);
         chunk.SetPadded(local.x + 1, local.y + 1, local.z + 1, blockID);
-        chunk.RebuildMeshImmediate();
 
-        SyncNeighborIfBoundary(chunkCoord, local.x, local.y, local.z, blockID);
+        SyncNeighborBordersOnly(chunkCoord, local.x, local.y, local.z, blockID);
+
+        bool glowRemoved = previousID == VoxelBlocks.Glowstone && blockID != VoxelBlocks.Glowstone;
+        bool glowChanged = previousID == VoxelBlocks.Glowstone || blockID == VoxelBlocks.Glowstone;
+
+        if (glowRemoved)
+        {
+            RelightChunkAndNeighbors(chunkCoord, true);
+        }
+        else if (glowChanged)
+        {
+            RelightChunkAndNeighbors(chunkCoord, false);
+        }
+        else
+        {
+            bool hasTop = SyncLightBordersFromNeighbors(chunk, false);
+            chunk.RecomputeLightImmediate(true, hasTop, false);
+            chunk.RebuildMeshImmediate();
+            SyncBoundaryNeighborsLightAndMesh(chunkCoord, local.x, local.y, local.z);
+        }
     }
 
-    void SyncNeighborIfBoundary(Vector3Int c, int lx, int ly, int lz, byte blockID)
+    void SyncNeighborBordersOnly(Vector3Int c, int lx, int ly, int lz, byte blockID)
     {
-        if (lx == 0) UpdateNeighborBorder(c + Vector3Int.left, 17, ly + 1, lz + 1, blockID);
-        if (lx == 15) UpdateNeighborBorder(c + Vector3Int.right, 0, ly + 1, lz + 1, blockID);
-        if (ly == 0) UpdateNeighborBorder(c + Vector3Int.down, lx + 1, 17, lz + 1, blockID);
-        if (ly == 15) UpdateNeighborBorder(c + Vector3Int.up, lx + 1, 0, lz + 1, blockID);
-        if (lz == 0) UpdateNeighborBorder(c + Vector3Int.back, lx + 1, ly + 1, 17, blockID);
-        if (lz == 15) UpdateNeighborBorder(c + Vector3Int.forward, lx + 1, ly + 1, 0, blockID);
+        if (lx == 0) SetNeighborPaddedVoxel(c + Vector3Int.left, 17, ly + 1, lz + 1, blockID);
+        if (lx == 15) SetNeighborPaddedVoxel(c + Vector3Int.right, 0, ly + 1, lz + 1, blockID);
+        if (ly == 0) SetNeighborPaddedVoxel(c + Vector3Int.down, lx + 1, 17, lz + 1, blockID);
+        if (ly == 15) SetNeighborPaddedVoxel(c + Vector3Int.up, lx + 1, 0, lz + 1, blockID);
+        if (lz == 0) SetNeighborPaddedVoxel(c + Vector3Int.back, lx + 1, ly + 1, 17, blockID);
+        if (lz == 15) SetNeighborPaddedVoxel(c + Vector3Int.forward, lx + 1, ly + 1, 0, blockID);
     }
 
-    void UpdateNeighborBorder(Vector3Int neighborCoord, int px, int py, int pz, byte blockID)
+    void SetNeighborPaddedVoxel(Vector3Int neighborCoord, int px, int py, int pz, byte blockID)
     {
         if (chunks.TryGetValue(neighborCoord, out VoxelChunk neighbor))
         {
             neighbor.CompleteAndDisposePendingBuffers();
             pendingChunks.Remove(neighbor);
             neighbor.SetPadded(px, py, pz, blockID);
-            neighbor.RebuildMeshImmediate();
         }
+    }
+
+    void SyncBoundaryNeighborsLightAndMesh(Vector3Int c, int lx, int ly, int lz)
+    {
+        if (lx == 0) RelightAndRebuildChunk(c + Vector3Int.left);
+        if (lx == 15) RelightAndRebuildChunk(c + Vector3Int.right);
+        if (ly == 0) RelightAndRebuildChunk(c + Vector3Int.down);
+        if (ly == 15) RelightAndRebuildChunk(c + Vector3Int.up);
+        if (lz == 0) RelightAndRebuildChunk(c + Vector3Int.back);
+        if (lz == 15) RelightAndRebuildChunk(c + Vector3Int.forward);
+    }
+
+    void RelightAndRebuildChunk(Vector3Int coord)
+    {
+        if (!chunks.TryGetValue(coord, out VoxelChunk chunk)) return;
+        bool hasTop = SyncLightBordersFromNeighbors(chunk, false);
+        chunk.RecomputeLightImmediate(true, hasTop, false);
+        chunk.RebuildMeshImmediate();
+    }
+
+    static readonly Vector3Int[] CardinalOffsets =
+    {
+        Vector3Int.left, Vector3Int.right,
+        Vector3Int.down, Vector3Int.up,
+        Vector3Int.back, Vector3Int.forward
+    };
+
+    void RelightChunkAndNeighbors(Vector3Int centerCoord, bool clearBlockLightFirst)
+    {
+        if (!chunks.TryGetValue(centerCoord, out VoxelChunk center)) return;
+
+        if (clearBlockLightFirst)
+        {
+            bool topCenter = SyncLightBordersFromNeighbors(center, true);
+            center.RecomputeLightImmediate(true, topCenter, true);
+            for (int i = 0; i < CardinalOffsets.Length; i++)
+            {
+                if (chunks.TryGetValue(centerCoord + CardinalOffsets[i], out VoxelChunk nb))
+                {
+                    nb.CompleteAndDisposePendingBuffers();
+                    pendingChunks.Remove(nb);
+                    bool topNb = SyncLightBordersFromNeighbors(nb, true);
+                    nb.RecomputeLightImmediate(true, topNb, true);
+                }
+            }
+        }
+        else
+        {
+            bool topCenter = SyncLightBordersFromNeighbors(center, false);
+            center.RecomputeLightImmediate(true, topCenter, false);
+        }
+
+        center.RebuildMeshImmediate();
+        for (int i = 0; i < CardinalOffsets.Length; i++)
+        {
+            if (chunks.TryGetValue(centerCoord + CardinalOffsets[i], out VoxelChunk nb))
+            {
+                bool topNb = SyncLightBordersFromNeighbors(nb, false);
+                nb.RecomputeLightImmediate(true, topNb, false);
+                nb.RebuildMeshImmediate();
+            }
+        }
+    }
+
+    bool SyncLightBordersFromNeighbors(VoxelChunk chunk, bool clearBlockLight)
+    {
+        Vector3Int c = chunk.Coord;
+        CopyFaceLight(c + Vector3Int.left, chunk, 16, 0, 0, clearBlockLight);
+        CopyFaceLight(c + Vector3Int.right, chunk, 1, 17, 0, clearBlockLight);
+        CopyFaceLight(c + Vector3Int.down, chunk, 16, 0, 1, clearBlockLight);
+        bool hasTop = CopyFaceLight(c + Vector3Int.up, chunk, 1, 17, 1, clearBlockLight);
+        CopyFaceLight(c + Vector3Int.back, chunk, 16, 0, 2, clearBlockLight);
+        CopyFaceLight(c + Vector3Int.forward, chunk, 1, 17, 2, clearBlockLight);
+        return hasTop;
+    }
+
+    bool CopyFaceLight(Vector3Int neighborCoord, VoxelChunk dst, int srcSlice, int dstSlice, int axis, bool clearBlockLight)
+    {
+        if (!chunks.TryGetValue(neighborCoord, out VoxelChunk src) || !src.IsTerrainReady)
+            return false;
+
+        src.CompleteAndDisposePendingBuffers();
+        pendingChunks.Remove(src);
+
+        for (int a = 1; a <= 16; a++)
+        {
+            for (int b = 1; b <= 16; b++)
+            {
+                byte val = axis == 0 ? src.GetPaddedLight(srcSlice, a, b)
+                         : axis == 1 ? src.GetPaddedLight(a, srcSlice, b)
+                                     : src.GetPaddedLight(a, b, srcSlice);
+                if (clearBlockLight) val &= 0xF0;
+
+                if (axis == 0) dst.SetPaddedLight(dstSlice, a, b, val);
+                else if (axis == 1) dst.SetPaddedLight(a, dstSlice, b, val);
+                else dst.SetPaddedLight(a, b, dstSlice, val);
+            }
+        }
+        return true;
     }
 
     static Vector3Int WorldToChunkCoord(Vector3Int w) => new Vector3Int(

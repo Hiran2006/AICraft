@@ -5,11 +5,11 @@ public static class VoxelTextureBuilder
     // Builds a 16x16 crisp pixel-art Texture2DArray in memory:
     // 0: Grass Top | 1: Grass Side | 2: Dirt | 3: Stone | 4: Oak Log Side
     // 5: Oak Log Top | 6: Oak Leaves | 7: Coal Ore | 8: Iron Ore | 9: Water | 10: Glass
-    // 11: Oak Planks | 12: Stone Bricks
+    // 11: Oak Planks | 12: Stone Bricks | 13: Glowstone
     public static Texture2DArray BuildDefaultTextureArray()
     {
         const int size = 16;
-        Texture2DArray texArray = new Texture2DArray(size, size, 13, TextureFormat.RGBA32, true)
+        Texture2DArray texArray = new Texture2DArray(size, size, 14, TextureFormat.RGBA32, true)
         {
             filterMode = FilterMode.Point,
             wrapMode = TextureWrapMode.Repeat
@@ -28,6 +28,7 @@ public static class VoxelTextureBuilder
         Color[] glass = new Color[size * size];
         Color[] oakPlanks = new Color[size * size];
         Color[] stoneBricks = new Color[size * size];
+        Color[] glowstone = new Color[size * size];
 
         System.Random rng = new System.Random(42);
 
@@ -92,6 +93,16 @@ public static class VoxelTextureBuilder
                 bool isMortarV = ((x + (brickRow % 2) * 4) % 8) == 0;
                 float brickShade = (isMortarH || isMortarV) ? -0.16f : ((brickRow % 2 == 0) ? 0.02f : -0.02f);
                 stoneBricks[i] = new Color(0.49f + brickShade + grain * 0.6f, 0.49f + brickShade + grain * 0.6f, 0.52f + brickShade + grain * 0.6f);
+
+                // Warm crystalline Glowstone
+                bool isGlowBorder = x == 0 || x == size - 1 || y == 0 || y == size - 1;
+                bool isGlowCore = ((x * 5 + y * 9) % 11) < 5;
+                if (isGlowBorder)
+                    glowstone[i] = new Color(0.58f + grain * 0.4f, 0.40f + grain * 0.4f, 0.14f + grain * 0.3f);
+                else if (isGlowCore)
+                    glowstone[i] = new Color(1.00f, 0.92f + grain * 0.3f, 0.56f + grain * 0.4f);
+                else
+                    glowstone[i] = new Color(0.86f + grain * 0.5f, 0.64f + grain * 0.5f, 0.25f + grain * 0.4f);
             }
         }
 
@@ -108,6 +119,7 @@ public static class VoxelTextureBuilder
         texArray.SetPixels(glass, 10);
         texArray.SetPixels(oakPlanks, 11);
         texArray.SetPixels(stoneBricks, 12);
+        texArray.SetPixels(glowstone, 13);
         texArray.Apply(true);
 
         return texArray;

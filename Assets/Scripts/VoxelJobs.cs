@@ -18,11 +18,13 @@ public static class VoxelBlocks
     public const byte Glass = 9;
     public const byte OakPlanks = 10;
     public const byte StoneBricks = 11;
+    public const byte Glowstone = 12;
 
     public static bool IsTransparent(byte id) => id == Water || id == Glass;
     public static bool IsOpaque(byte id) => id != Air && !IsTransparent(id);
     public static bool IsSolid(byte id) => id != Air && id != Water;
     public static bool IsWater(byte id) => id == Water;
+    public static byte GetEmission(byte id) => (id == Glowstone) ? (byte)15 : (byte)0;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -32,6 +34,7 @@ public struct VoxelVertex
     public float3 normal;
     public float2 uv;
     public float texIndex;
+    public float3 lightData; // x = skyLight (0..1), y = blockLight (0..1), z = vertexAO (0.42..1)
 }
 [BurstCompile]
 public struct GeneratePaddedTerrainJob : IJobParallelFor
@@ -123,7 +126,7 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
         }
     }
 
-    static int GetSurfaceHeight(int wx, int wz)
+    public static int GetSurfaceHeight(int wx, int wz)
     {
         float n1 = noise.snoise(new float2(wx * 0.02f, wz * 0.02f)) * 12f;
         float n2 = noise.snoise(new float2(wx * 0.07f, wz * 0.07f)) * 3f;
@@ -190,9 +193,174 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
     }
 }
 [BurstCompile]
+public struct ComputeChunkLightJob : IJob
+{
+    [ReadOnly] public NativeArray<byte> paddedVoxels;
+    public NativeArray<byte> paddedLight; // High nibble: sky (0..15), Low nibble: block (0..15)
+    public int3 chunkOriginWorld;
+    public int paddedSize;
+    public bool seedFromBorder;
+    public bool hasTopNeighborLight;
+    public bool clearBlockLightBeforeSeed;
+
+    public void Execute()
+    {
+        int n = paddedSize;
+        int n2 = n * n;
+        int total = n * n2;
+
+        NativeList<int> skyQueue = new NativeList<int>(1024, Allocator.Temp);
+        NativeList<int> blockQueue = new NativeList<int>(512, Allocator.Temp);
+
+        if (!seedFromBorder)
+        {
+            for (int i = 0; i < total; i++)
+                paddedLight[i] = 0;
+        }
+        else
+        {
+            for (int py = 0; py < n; py++)
+            {
+                for (int pz = 0; pz < n; pz++)
+                {
+                    for (int px = 0; px < n; px++)
+                    {
+                        int idx = px + n * (pz + n * py);
+                        bool isBorder = px == 0 || px == n - 1 || py == 0 || py == n - 1 || pz == 0 || pz == n - 1;
+                        if (!isBorder)
+                        {
+                            paddedLight[idx] = 0;
+                        }
+                        else
+                        {
+                            byte val = clearBlockLightBeforeSeed ? (byte)(paddedLight[idx] & 0xF0) : paddedLight[idx];
+                            paddedLight[idx] = val;
+                            if (((val >> 4) & 0xF) > 1) skyQueue.Add(idx);
+                            if ((val & 0xF) > 1) blockQueue.Add(idx);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1. Top-down sky column propagation across padded grid
+        int topY = n - 1;
+        int topWorldY = chunkOriginWorld.y + (n - 2);
+        for (int pz = 0; pz < n; pz++)
+        {
+            int wz = chunkOriginWorld.z + (pz - 1);
+            for (int px = 0; px < n; px++)
+            {
+                int wx = chunkOriginWorld.x + (px - 1);
+                int topIdx = px + n * (pz + n * topY);
+                int sky = hasTopNeighborLight
+                    ? ((paddedLight[topIdx] >> 4) & 0xF)
+                    : (topWorldY > GeneratePaddedTerrainJob.GetSurfaceHeight(wx, wz) ? 15 : 0);
+
+                for (int py = topY; py >= 0; py--)
+                {
+                    int idx = px + n * (pz + n * py);
+                    byte vox = paddedVoxels[idx];
+                    if (VoxelBlocks.IsOpaque(vox))
+                    {
+                        sky = 0;
+                    }
+                    else if (VoxelBlocks.IsWater(vox))
+                    {
+                        sky = math.max(0, sky - 2);
+                    }
+
+                    byte cur = paddedLight[idx];
+                    int curSky = (cur >> 4) & 0xF;
+                    if (sky > curSky)
+                    {
+                        paddedLight[idx] = (byte)((sky << 4) | (cur & 0xF));
+                    }
+                    else
+                    {
+                        sky = curSky;
+                    }
+                }
+            }
+        }
+
+        // Seed horizontal sky flood-fill + emissive Glowstone block lights
+        for (int i = 0; i < total; i++)
+        {
+            byte val = paddedLight[i];
+            if (((val >> 4) & 0xF) > 1)
+                skyQueue.Add(i);
+
+            byte emit = VoxelBlocks.GetEmission(paddedVoxels[i]);
+            if (emit > 0)
+            {
+                byte curBlock = (byte)(val & 0xF);
+                if (emit > curBlock)
+                    paddedLight[i] = (byte)((val & 0xF0) | emit);
+                blockQueue.Add(i);
+            }
+        }
+
+        // 2. BFS Sky Light
+        PropagateChannel(skyQueue, true, n, n2);
+
+        // 3. BFS Block Light
+        PropagateChannel(blockQueue, false, n, n2);
+
+        skyQueue.Dispose();
+        blockQueue.Dispose();
+    }
+
+    void PropagateChannel(NativeList<int> queue, bool isSky, int n, int n2)
+    {
+        int head = 0;
+        while (head < queue.Length)
+        {
+            int idx = queue[head++];
+            int px = idx % n;
+            int pz = (idx / n) % n;
+            int py = idx / n2;
+
+            byte packed = paddedLight[idx];
+            int level = isSky ? ((packed >> 4) & 0xF) : (packed & 0xF);
+            if (level <= 1) continue;
+
+            if (px > 0) TrySpread(idx - 1, level, isSky, queue);
+            if (px < n - 1) TrySpread(idx + 1, level, isSky, queue);
+            if (pz > 0) TrySpread(idx - n, level, isSky, queue);
+            if (pz < n - 1) TrySpread(idx + n, level, isSky, queue);
+            if (py > 0) TrySpread(idx - n2, level, isSky, queue);
+            if (py < n - 1) TrySpread(idx + n2, level, isSky, queue);
+        }
+    }
+
+    void TrySpread(int nIdx, int srcLevel, bool isSky, NativeList<int> queue)
+    {
+        byte vox = paddedVoxels[nIdx];
+        if (VoxelBlocks.IsOpaque(vox)) return;
+
+        int atten = VoxelBlocks.IsWater(vox) ? 2 : 1;
+        int nextLevel = srcLevel - atten;
+        if (nextLevel <= 0) return;
+
+        byte cur = paddedLight[nIdx];
+        int curLevel = isSky ? ((cur >> 4) & 0xF) : (cur & 0xF);
+        if (nextLevel <= curLevel) return;
+
+        paddedLight[nIdx] = isSky
+            ? (byte)((nextLevel << 4) | (cur & 0xF))
+            : (byte)((cur & 0xF0) | nextLevel);
+
+        if (nextLevel > 1)
+            queue.Add(nIdx);
+    }
+}
+
+[BurstCompile]
 public struct PaddedGreedyMeshJob : IJob
 {
     [ReadOnly] public NativeArray<byte> paddedVoxels;
+    [ReadOnly] public NativeArray<byte> paddedLight;
     public int chunkSize;
     public int paddedSize;
 
@@ -228,9 +396,8 @@ public struct PaddedGreedyMeshJob : IJob
                 {
                     for (x[u] = 0; x[u] < size; x[u]++)
                     {
-                        byte a = GetPaddedVoxel(x.x, x.y, x.z);
-                        byte b = GetPaddedVoxel(x.x + q.x, x.y + q.y, x.z + q.z);
-                        mask[n++] = EvaluateMaskCell(a, b, d, transparentPass);
+                        int3 posB = x + q;
+                        mask[n++] = EvaluateMaskCell(x, posB, d, u, v, transparentPass);
                     }
                 }
 
@@ -265,8 +432,7 @@ public struct PaddedGreedyMeshJob : IJob
                             int3 du = int3.zero; du[u] = w;
                             int3 dv = int3.zero; dv[v] = h;
 
-                            int texIndex = math.abs(c) - 1;
-                            AddQuad(x, du, dv, d, c > 0, texIndex, targetTriangles);
+                            AddQuad(x, du, dv, d, c > 0, math.abs(c), targetTriangles);
 
                             for (int l = 0; l < h; l++)
                                 for (int k = 0; k < w; k++)
@@ -286,29 +452,104 @@ public struct PaddedGreedyMeshJob : IJob
         }
     }
 
-    static int EvaluateMaskCell(byte a, byte b, int axis, bool transparentPass)
+    int EvaluateMaskCell(int3 posA, int3 posB, int axis, int uAxis, int vAxis, bool transparentPass)
     {
+        byte a = GetPaddedVoxel(posA.x, posA.y, posA.z);
+        byte b = GetPaddedVoxel(posB.x, posB.y, posB.z);
+
+        bool frontFace;
+        byte blockID;
+        int3 airPos;
+
         if (!transparentPass)
         {
             bool aOpaque = VoxelBlocks.IsOpaque(a);
             bool bOpaque = VoxelBlocks.IsOpaque(b);
             if (aOpaque == bOpaque) return 0;
-            return aOpaque ? EncodeFaceKey(a, axis, true) : -EncodeFaceKey(b, axis, false);
+
+            frontFace = aOpaque;
+            blockID = frontFace ? a : b;
+            airPos = frontFace ? posB : posA;
         }
-
-        bool aTrans = VoxelBlocks.IsTransparent(a);
-        bool bTrans = VoxelBlocks.IsTransparent(b);
-        if (aTrans && b == VoxelBlocks.Air) return EncodeFaceKey(a, axis, true);
-        if (bTrans && a == VoxelBlocks.Air) return -EncodeFaceKey(b, axis, false);
-
-        // Distinct transparent blocks meeting (e.g., Glass next to Water): draw Glass face only to prevent Z-fighting
-        if (aTrans && bTrans && a != b)
+        else
         {
-            if (a == VoxelBlocks.Glass) return EncodeFaceKey(a, axis, true);
-            if (b == VoxelBlocks.Glass) return -EncodeFaceKey(b, axis, false);
+            bool aTrans = VoxelBlocks.IsTransparent(a);
+            bool bTrans = VoxelBlocks.IsTransparent(b);
+            if (aTrans && b == VoxelBlocks.Air)
+            {
+                frontFace = true;
+                blockID = a;
+                airPos = posB;
+            }
+            else if (bTrans && a == VoxelBlocks.Air)
+            {
+                frontFace = false;
+                blockID = b;
+                airPos = posA;
+            }
+            else if (aTrans && bTrans && a != b)
+            {
+                if (a == VoxelBlocks.Glass)
+                {
+                    frontFace = true;
+                    blockID = a;
+                    airPos = posB;
+                }
+                else if (b == VoxelBlocks.Glass)
+                {
+                    frontFace = false;
+                    blockID = b;
+                    airPos = posA;
+                }
+                else
+                {
+                    return 0;
+                }
+            }
+            else
+            {
+                return 0;
+            }
         }
 
-        return 0;
+        int texKey = EncodeFaceKey(blockID, axis, frontFace);
+
+        int ao0 = 3, ao1 = 3, ao2 = 3, ao3 = 3;
+        if (!transparentPass)
+        {
+            int3 uDir = int3.zero; uDir[uAxis] = 1;
+            int3 vDir = int3.zero; vDir[vAxis] = 1;
+
+            ao0 = ComputeCornerAO(airPos, -uDir, -vDir);
+            ao1 = ComputeCornerAO(airPos, uDir, -vDir);
+            ao2 = ComputeCornerAO(airPos, uDir, vDir);
+            ao3 = ComputeCornerAO(airPos, -uDir, vDir);
+        }
+
+        byte lightByte = GetPaddedLight(airPos.x, airPos.y, airPos.z);
+        int sky = (lightByte >> 4) & 0xF;
+        int blk = lightByte & 0xF;
+        int emit = VoxelBlocks.GetEmission(blockID);
+        if (emit > blk) blk = emit;
+
+        int aoPacked = ao0 | (ao1 << 2) | (ao2 << 4) | (ao3 << 6);
+        int lightPacked = blk | (sky << 4);
+        int packedKey = texKey | (aoPacked << 8) | (lightPacked << 16);
+
+        return frontFace ? packedKey : -packedKey;
+    }
+
+    int ComputeCornerAO(int3 airPos, int3 sideU, int3 sideV)
+    {
+        bool s1 = VoxelBlocks.IsOpaque(GetPaddedVoxel(airPos.x + sideU.x, airPos.y + sideU.y, airPos.z + sideU.z));
+        bool s2 = VoxelBlocks.IsOpaque(GetPaddedVoxel(airPos.x + sideV.x, airPos.y + sideV.y, airPos.z + sideV.z));
+        if (s1 && s2) return 0;
+
+        bool corner = VoxelBlocks.IsOpaque(GetPaddedVoxel(
+            airPos.x + sideU.x + sideV.x,
+            airPos.y + sideU.y + sideV.y,
+            airPos.z + sideU.z + sideV.z));
+        return 3 - ((s1 ? 1 : 0) + (s2 ? 1 : 0) + (corner ? 1 : 0));
     }
 
     byte GetPaddedVoxel(int x, int y, int z)
@@ -317,6 +558,14 @@ public struct PaddedGreedyMeshJob : IJob
         int py = y + 1;
         int pz = z + 1;
         return paddedVoxels[px + paddedSize * (pz + paddedSize * py)];
+    }
+
+    byte GetPaddedLight(int x, int y, int z)
+    {
+        int px = x + 1;
+        int py = y + 1;
+        int pz = z + 1;
+        return paddedLight[px + paddedSize * (pz + paddedSize * py)];
     }
 
     static int EncodeFaceKey(byte blockID, int axis, bool positive)
@@ -347,13 +596,34 @@ public struct PaddedGreedyMeshJob : IJob
                 return 12; // Slice 11: Oak Planks
             case VoxelBlocks.StoneBricks:
                 return 13; // Slice 12: Stone Bricks
+            case VoxelBlocks.Glowstone:
+                return 14; // Slice 13: Glowstone
             default:
                 return 4; // Fallback: Stone
         }
     }
 
-    void AddQuad(int3 origin, int3 du, int3 dv, int axis, bool frontFace, int texIndex, NativeList<int> targetTriangles)
+    static float AoToShade(int ao)
     {
+        switch (ao)
+        {
+            case 0: return 0.42f;
+            case 1: return 0.62f;
+            case 2: return 0.81f;
+            default: return 1.00f;
+        }
+    }
+
+    void AddQuad(int3 origin, int3 du, int3 dv, int axis, bool frontFace, int packedKey, NativeList<int> targetTriangles)
+    {
+        int texIndex = (packedKey & 0xFF) - 1;
+        int ao0 = (packedKey >> 8) & 0x3;
+        int ao1 = (packedKey >> 10) & 0x3;
+        int ao2 = (packedKey >> 12) & 0x3;
+        int ao3 = (packedKey >> 14) & 0x3;
+        float blockL = ((packedKey >> 16) & 0xF) / 15f;
+        float skyL = ((packedKey >> 20) & 0xF) / 15f;
+
         int vStart = vertices.Length;
         float3 p0 = origin;
         float3 p1 = origin + du;
@@ -383,20 +653,37 @@ public struct PaddedGreedyMeshJob : IJob
             uv3 = new float2(0, h);
         }
 
-        vertices.Add(new VoxelVertex { position = p0, normal = normal, uv = uv0, texIndex = texIndex });
-        vertices.Add(new VoxelVertex { position = p1, normal = normal, uv = uv1, texIndex = texIndex });
-        vertices.Add(new VoxelVertex { position = p2, normal = normal, uv = uv2, texIndex = texIndex });
-        vertices.Add(new VoxelVertex { position = p3, normal = normal, uv = uv3, texIndex = texIndex });
+        vertices.Add(new VoxelVertex { position = p0, normal = normal, uv = uv0, texIndex = texIndex, lightData = new float3(skyL, blockL, AoToShade(ao0)) });
+        vertices.Add(new VoxelVertex { position = p1, normal = normal, uv = uv1, texIndex = texIndex, lightData = new float3(skyL, blockL, AoToShade(ao1)) });
+        vertices.Add(new VoxelVertex { position = p2, normal = normal, uv = uv2, texIndex = texIndex, lightData = new float3(skyL, blockL, AoToShade(ao2)) });
+        vertices.Add(new VoxelVertex { position = p3, normal = normal, uv = uv3, texIndex = texIndex, lightData = new float3(skyL, blockL, AoToShade(ao3)) });
 
+        bool flipDiag = (ao0 + ao2) < (ao1 + ao3);
         if (frontFace)
         {
-            targetTriangles.Add(vStart + 0); targetTriangles.Add(vStart + 1); targetTriangles.Add(vStart + 2);
-            targetTriangles.Add(vStart + 0); targetTriangles.Add(vStart + 2); targetTriangles.Add(vStart + 3);
+            if (!flipDiag)
+            {
+                targetTriangles.Add(vStart + 0); targetTriangles.Add(vStart + 1); targetTriangles.Add(vStart + 2);
+                targetTriangles.Add(vStart + 0); targetTriangles.Add(vStart + 2); targetTriangles.Add(vStart + 3);
+            }
+            else
+            {
+                targetTriangles.Add(vStart + 1); targetTriangles.Add(vStart + 2); targetTriangles.Add(vStart + 3);
+                targetTriangles.Add(vStart + 1); targetTriangles.Add(vStart + 3); targetTriangles.Add(vStart + 0);
+            }
         }
         else
         {
-            targetTriangles.Add(vStart + 0); targetTriangles.Add(vStart + 2); targetTriangles.Add(vStart + 1);
-            targetTriangles.Add(vStart + 0); targetTriangles.Add(vStart + 3); targetTriangles.Add(vStart + 2);
+            if (!flipDiag)
+            {
+                targetTriangles.Add(vStart + 0); targetTriangles.Add(vStart + 2); targetTriangles.Add(vStart + 1);
+                targetTriangles.Add(vStart + 0); targetTriangles.Add(vStart + 3); targetTriangles.Add(vStart + 2);
+            }
+            else
+            {
+                targetTriangles.Add(vStart + 1); targetTriangles.Add(vStart + 3); targetTriangles.Add(vStart + 2);
+                targetTriangles.Add(vStart + 1); targetTriangles.Add(vStart + 0); targetTriangles.Add(vStart + 3);
+            }
         }
     }
 }

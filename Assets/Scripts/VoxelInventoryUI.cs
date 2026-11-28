@@ -79,6 +79,7 @@ public class VoxelInventoryUI : MonoBehaviour
         RegisterBlock(VoxelBlocks.Glass, "Glass", blockTextures, 10);
         RegisterBlock(VoxelBlocks.OakPlanks, "Oak Planks", blockTextures, 11);
         RegisterBlock(VoxelBlocks.StoneBricks, "Stone Bricks", blockTextures, 12);
+        RegisterBlock(VoxelBlocks.Glowstone, "Glowstone", blockTextures, 13);
 
         recipes = new[]
         {
@@ -104,6 +105,17 @@ public class VoxelInventoryUI : MonoBehaviour
                 ingredients = new[]
                 {
                     new RecipeIngredient { blockID = VoxelBlocks.Stone, count = 1 },
+                    new RecipeIngredient { blockID = VoxelBlocks.CoalOre, count = 1 }
+                }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.Glowstone,
+                outputCount = 2,
+                label = "1 Glass + 1 Coal -> 2 Glowstone",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.Glass, count = 1 },
                     new RecipeIngredient { blockID = VoxelBlocks.CoalOre, count = 1 }
                 }
             },
@@ -139,6 +151,7 @@ public class VoxelInventoryUI : MonoBehaviour
         slots[8] = new ItemStack { blockID = VoxelBlocks.Water, count = 4 };
         slots[9] = new ItemStack { blockID = VoxelBlocks.OakPlanks, count = 16 };
         slots[10] = new ItemStack { blockID = VoxelBlocks.StoneBricks, count = 16 };
+        slots[11] = new ItemStack { blockID = VoxelBlocks.Glowstone, count = 8 };
 
         backdropTex = MakeSolidTex(new Color(0f, 0f, 0f, 0.55f));
         panelTex = MakeSolidTex(new Color(0.14f, 0.14f, 0.16f, 0.96f));

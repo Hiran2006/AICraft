@@ -22,18 +22,20 @@ Shader "Custom/VoxelGreedyURP"
 
             struct appdata
             {
-                float4 vertex   : POSITION;
-                float3 normal   : NORMAL;
-                float2 uv       : TEXCOORD0;
-                float  texIndex : TEXCOORD1;
+                float4 vertex    : POSITION;
+                float3 normal    : NORMAL;
+                float2 uv        : TEXCOORD0;
+                float  texIndex  : TEXCOORD1;
+                float3 lightData : TEXCOORD2;
             };
 
             struct v2f
             {
-                float4 pos      : SV_POSITION;
-                float3 normalWS : TEXCOORD0;
-                float2 uv       : TEXCOORD1;
-                float  texIndex : TEXCOORD2;
+                float4 pos       : SV_POSITION;
+                float3 normalWS  : TEXCOORD0;
+                float2 uv        : TEXCOORD1;
+                float  texIndex  : TEXCOORD2;
+                float3 lightData : TEXCOORD3;
             };
 
             UNITY_DECLARE_TEX2DARRAY(_BlockTextures);
@@ -45,6 +47,7 @@ Shader "Custom/VoxelGreedyURP"
                 o.normalWS = UnityObjectToWorldNormal(v.normal);
                 o.uv = v.uv;
                 o.texIndex = v.texIndex;
+                o.lightData = v.lightData;
                 return o;
             }
 
@@ -56,10 +59,16 @@ Shader "Custom/VoxelGreedyURP"
 
                 fixed4 albedo = _BlockTextures.SampleGrad(sampler_BlockTextures, float3(tiledUV, i.texIndex), dx, dy);
 
+                float sky = i.lightData.x;
+                float blockL = i.lightData.y;
+                float ao = i.lightData.z;
+
                 float3 lightDir = normalize(_WorldSpaceLightPos0.xyz);
                 float ndotl = saturate(dot(normalize(i.normalWS), lightDir));
-                float3 ambient = float3(0.42, 0.45, 0.50);
-                float3 lighting = ambient + float3(0.75, 0.73, 0.68) * ndotl;
+                float3 skyAmbient = float3(0.38, 0.41, 0.47) * max(sky, 0.14);
+                float3 sunContrib = float3(0.75, 0.73, 0.68) * ndotl * sky;
+                float3 blockGlow = float3(1.00, 0.76, 0.42) * (blockL * blockL * 1.15 + blockL * 0.28);
+                float3 lighting = (skyAmbient + sunContrib + blockGlow) * ao;
 
                 return fixed4(albedo.rgb * lighting, 1.0);
             }
