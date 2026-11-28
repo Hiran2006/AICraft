@@ -5,10 +5,11 @@ public static class VoxelTextureBuilder
     // Builds a 16x16 crisp pixel-art Texture2DArray in memory:
     // 0: Grass Top | 1: Grass Side | 2: Dirt | 3: Stone | 4: Oak Log Side
     // 5: Oak Log Top | 6: Oak Leaves | 7: Coal Ore | 8: Iron Ore | 9: Water | 10: Glass
+    // 11: Oak Planks | 12: Stone Bricks
     public static Texture2DArray BuildDefaultTextureArray()
     {
         const int size = 16;
-        Texture2DArray texArray = new Texture2DArray(size, size, 11, TextureFormat.RGBA32, true)
+        Texture2DArray texArray = new Texture2DArray(size, size, 13, TextureFormat.RGBA32, true)
         {
             filterMode = FilterMode.Point,
             wrapMode = TextureWrapMode.Repeat
@@ -25,6 +26,8 @@ public static class VoxelTextureBuilder
         Color[] ironOre = new Color[size * size];
         Color[] water = new Color[size * size];
         Color[] glass = new Color[size * size];
+        Color[] oakPlanks = new Color[size * size];
+        Color[] stoneBricks = new Color[size * size];
 
         System.Random rng = new System.Random(42);
 
@@ -77,6 +80,18 @@ public static class VoxelTextureBuilder
                     glass[i] = new Color(0.92f, 0.98f, 1.0f, 0.52f);
                 else
                     glass[i] = new Color(0.72f, 0.88f, 0.96f, 0.16f);
+
+                // Oak planks (4 horizontal boards with dark seams)
+                bool isPlankSeam = (y % 4 == 0) || (x == ((y / 4) * 7 + 3) % size);
+                float plankShade = isPlankSeam ? -0.14f : ((y / 4) % 2 == 0 ? 0.03f : -0.02f);
+                oakPlanks[i] = new Color(0.68f + plankShade + grain * 0.6f, 0.50f + plankShade + grain * 0.5f, 0.28f + plankShade * 0.7f + grain * 0.4f);
+
+                // Stone bricks (staggered mortar lines)
+                int brickRow = y / 4;
+                bool isMortarH = y % 4 == 0;
+                bool isMortarV = ((x + (brickRow % 2) * 4) % 8) == 0;
+                float brickShade = (isMortarH || isMortarV) ? -0.16f : ((brickRow % 2 == 0) ? 0.02f : -0.02f);
+                stoneBricks[i] = new Color(0.49f + brickShade + grain * 0.6f, 0.49f + brickShade + grain * 0.6f, 0.52f + brickShade + grain * 0.6f);
             }
         }
 
@@ -91,6 +106,8 @@ public static class VoxelTextureBuilder
         texArray.SetPixels(ironOre, 8);
         texArray.SetPixels(water, 9);
         texArray.SetPixels(glass, 10);
+        texArray.SetPixels(oakPlanks, 11);
+        texArray.SetPixels(stoneBricks, 12);
         texArray.Apply(true);
 
         return texArray;

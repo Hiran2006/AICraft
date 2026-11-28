@@ -1,0 +1,668 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+public struct ItemStack
+{
+    public byte blockID;
+    public int count;
+
+    public bool IsEmpty => blockID == 0 || count <= 0;
+
+    public void Clear()
+    {
+        blockID = 0;
+        count = 0;
+    }
+}
+
+public class VoxelInventoryUI : MonoBehaviour
+{
+    public const int HotbarSize = 9;
+    public const int BackpackSize = 27;
+    public const int TotalSlots = HotbarSize + BackpackSize;
+    public const int MaxStack = 64;
+
+    private struct BlockMeta
+    {
+        public string name;
+        public Texture2D icon;
+    }
+
+    private struct RecipeIngredient
+    {
+        public byte blockID;
+        public int count;
+    }
+
+    private struct CraftingRecipe
+    {
+        public byte outputID;
+        public int outputCount;
+        public string label;
+        public RecipeIngredient[] ingredients;
+    }
+
+    public bool IsOpen { get; private set; }
+    public bool CreativeInfiniteMode { get; private set; }
+
+    private readonly ItemStack[] slots = new ItemStack[TotalSlots];
+    private readonly ItemStack[] craftGrid = new ItemStack[4];
+    private ItemStack cursorStack;
+
+    private readonly Dictionary<byte, BlockMeta> catalog = new Dictionary<byte, BlockMeta>();
+    private CraftingRecipe[] recipes;
+
+    private Texture2D backdropTex;
+    private Texture2D panelTex;
+    private Texture2D slotTex;
+    private Texture2D slotHoverTex;
+    private Texture2D craftOutTex;
+    private Texture2D buttonTex;
+    private Texture2D buttonDisabledTex;
+
+    private GUIStyle headerStyle;
+    private GUIStyle labelStyle;
+    private GUIStyle countStyle;
+    private GUIStyle tooltipStyle;
+
+    public void Initialize(Texture2DArray blockTextures)
+    {
+        RegisterBlock(VoxelBlocks.Grass, "Grass", blockTextures, 1);
+        RegisterBlock(VoxelBlocks.Dirt, "Dirt", blockTextures, 2);
+        RegisterBlock(VoxelBlocks.Stone, "Stone", blockTextures, 3);
+        RegisterBlock(VoxelBlocks.OakLog, "Oak Log", blockTextures, 4);
+        RegisterBlock(VoxelBlocks.OakLeaves, "Oak Leaves", blockTextures, 6);
+        RegisterBlock(VoxelBlocks.CoalOre, "Coal Ore", blockTextures, 7);
+        RegisterBlock(VoxelBlocks.IronOre, "Iron Ore", blockTextures, 8);
+        RegisterBlock(VoxelBlocks.Water, "Water", blockTextures, 9);
+        RegisterBlock(VoxelBlocks.Glass, "Glass", blockTextures, 10);
+        RegisterBlock(VoxelBlocks.OakPlanks, "Oak Planks", blockTextures, 11);
+        RegisterBlock(VoxelBlocks.StoneBricks, "Stone Bricks", blockTextures, 12);
+
+        recipes = new[]
+        {
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.OakPlanks,
+                outputCount = 4,
+                label = "1 Log -> 4 Planks",
+                ingredients = new[] { new RecipeIngredient { blockID = VoxelBlocks.OakLog, count = 1 } }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.StoneBricks,
+                outputCount = 4,
+                label = "4 Stone -> 4 Bricks",
+                ingredients = new[] { new RecipeIngredient { blockID = VoxelBlocks.Stone, count = 4 } }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.Glass,
+                outputCount = 2,
+                label = "1 Stone + 1 Coal -> 2 Glass",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.Stone, count = 1 },
+                    new RecipeIngredient { blockID = VoxelBlocks.CoalOre, count = 1 }
+                }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.Grass,
+                outputCount = 1,
+                label = "1 Dirt + 1 Leaves -> 1 Grass",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.Dirt, count = 1 },
+                    new RecipeIngredient { blockID = VoxelBlocks.OakLeaves, count = 1 }
+                }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.OakLog,
+                outputCount = 1,
+                label = "4 Planks -> 1 Log",
+                ingredients = new[] { new RecipeIngredient { blockID = VoxelBlocks.OakPlanks, count = 4 } }
+            }
+        };
+
+        // Starter inventory across hotbar + backpack
+        slots[0] = new ItemStack { blockID = VoxelBlocks.Grass, count = 16 };
+        slots[1] = new ItemStack { blockID = VoxelBlocks.Dirt, count = 16 };
+        slots[2] = new ItemStack { blockID = VoxelBlocks.Stone, count = 16 };
+        slots[3] = new ItemStack { blockID = VoxelBlocks.OakLog, count = 8 };
+        slots[4] = new ItemStack { blockID = VoxelBlocks.OakLeaves, count = 8 };
+        slots[5] = new ItemStack { blockID = VoxelBlocks.CoalOre, count = 4 };
+        slots[6] = new ItemStack { blockID = VoxelBlocks.IronOre, count = 4 };
+        slots[7] = new ItemStack { blockID = VoxelBlocks.Glass, count = 8 };
+        slots[8] = new ItemStack { blockID = VoxelBlocks.Water, count = 4 };
+        slots[9] = new ItemStack { blockID = VoxelBlocks.OakPlanks, count = 16 };
+        slots[10] = new ItemStack { blockID = VoxelBlocks.StoneBricks, count = 16 };
+
+        backdropTex = MakeSolidTex(new Color(0f, 0f, 0f, 0.55f));
+        panelTex = MakeSolidTex(new Color(0.14f, 0.14f, 0.16f, 0.96f));
+        slotTex = MakeSolidTex(new Color(0.24f, 0.24f, 0.27f, 0.95f));
+        slotHoverTex = MakeSolidTex(new Color(0.36f, 0.36f, 0.42f, 0.98f));
+        craftOutTex = MakeSolidTex(new Color(0.20f, 0.28f, 0.22f, 0.98f));
+        buttonTex = MakeSolidTex(new Color(0.25f, 0.44f, 0.30f, 0.95f));
+        buttonDisabledTex = MakeSolidTex(new Color(0.20f, 0.20f, 0.22f, 0.65f));
+    }
+
+    void Update()
+    {
+        if (recipes == null) return;
+
+        if (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.Tab))
+            SetOpen(!IsOpen);
+        else if (IsOpen && Input.GetKeyDown(KeyCode.Escape))
+            SetOpen(false);
+    }
+
+    public void SetOpen(bool open)
+    {
+        if (IsOpen == open) return;
+        IsOpen = open;
+
+        if (!IsOpen)
+        {
+            ReturnTempItemsToInventory();
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+        }
+        else
+        {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+    }
+
+    public ItemStack GetSlot(int index)
+        => (index >= 0 && index < TotalSlots) ? slots[index] : default;
+
+    public string GetBlockName(byte blockID)
+        => catalog.TryGetValue(blockID, out BlockMeta meta) ? meta.name : string.Empty;
+
+    public Texture2D GetBlockIcon(byte blockID)
+        => catalog.TryGetValue(blockID, out BlockMeta meta) ? meta.icon : null;
+
+    public bool AddItem(byte blockID, int amount)
+    {
+        if (blockID == VoxelBlocks.Air || amount <= 0 || !catalog.ContainsKey(blockID))
+            return false;
+
+        int remaining = amount;
+
+        // First top up existing stacks
+        for (int i = 0; i < TotalSlots && remaining > 0; i++)
+        {
+            if (slots[i].blockID == blockID && slots[i].count < MaxStack)
+            {
+                int add = Mathf.Min(remaining, MaxStack - slots[i].count);
+                slots[i].count += add;
+                remaining -= add;
+            }
+        }
+
+        // Then fill empty slots
+        for (int i = 0; i < TotalSlots && remaining > 0; i++)
+        {
+            if (slots[i].IsEmpty)
+            {
+                int add = Mathf.Min(remaining, MaxStack);
+                slots[i] = new ItemStack { blockID = blockID, count = add };
+                remaining -= add;
+            }
+        }
+
+        return remaining < amount;
+    }
+
+    public bool TryConsumeHotbarSlot(int hotbarIndex)
+    {
+        if (hotbarIndex < 0 || hotbarIndex >= HotbarSize) return false;
+        if (slots[hotbarIndex].IsEmpty) return false;
+        if (CreativeInfiniteMode) return true;
+
+        slots[hotbarIndex].count--;
+        if (slots[hotbarIndex].count <= 0)
+            slots[hotbarIndex].Clear();
+        return true;
+    }
+
+    void ReturnTempItemsToInventory()
+    {
+        if (!cursorStack.IsEmpty)
+        {
+            AddItem(cursorStack.blockID, cursorStack.count);
+            cursorStack.Clear();
+        }
+
+        for (int i = 0; i < craftGrid.Length; i++)
+        {
+            if (!craftGrid[i].IsEmpty)
+            {
+                AddItem(craftGrid[i].blockID, craftGrid[i].count);
+                craftGrid[i].Clear();
+            }
+        }
+    }
+
+    void OnGUI()
+    {
+        if (!IsOpen || recipes == null) return;
+
+        EnsureStyles();
+        Event e = Event.current;
+        Vector2 mousePos = e.mousePosition;
+
+        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), backdropTex);
+
+        const float panelW = 680f;
+        const float panelH = 446f;
+        float px = (Screen.width - panelW) * 0.5f;
+        float py = (Screen.height - panelH) * 0.5f;
+        GUI.DrawTexture(new Rect(px, py, panelW, panelH), panelTex);
+
+        // Header + Creative mode toggle
+        GUI.Label(new Rect(px + 18f, py + 12f, 380f, 24f), "Inventory & Crafting (E / Esc to close)", headerStyle);
+        Rect modeBtn = new Rect(px + panelW - 196f, py + 10f, 178f, 26f);
+        GUI.DrawTexture(modeBtn, CreativeInfiniteMode ? buttonTex : slotTex);
+        if (GUI.Button(modeBtn, CreativeInfiniteMode ? "Infinite Mode: ON" : "Infinite Mode: OFF", labelStyle))
+            CreativeInfiniteMode = !CreativeInfiniteMode;
+
+        const float slotSize = 48f;
+        const float gap = 5f;
+        string hoveredName = null;
+
+        // 2x2 Crafting Grid
+        float craftX = px + 24f;
+        float craftY = py + 52f;
+        GUI.Label(new Rect(craftX, craftY - 20f, 140f, 18f), "Crafting (2x2)", labelStyle);
+        for (int r = 0; r < 2; r++)
+        {
+            for (int c = 0; c < 2; c++)
+            {
+                int idx = r * 2 + c;
+                Rect rect = new Rect(craftX + c * (slotSize + gap), craftY + r * (slotSize + gap), slotSize, slotSize);
+                DrawAndHandleSlot(rect, ref craftGrid[idx], mousePos, e, false, ref hoveredName);
+            }
+        }
+
+        // Crafting Output Slot
+        GUI.Label(new Rect(craftX + 114f, craftY + 38f, 30f, 24f), "=>", headerStyle);
+        Rect outRect = new Rect(craftX + 148f, craftY + 26f, slotSize, slotSize);
+        int matchedIdx = FindMatchingGridRecipe();
+        ItemStack outputPreview = matchedIdx >= 0
+            ? new ItemStack { blockID = recipes[matchedIdx].outputID, count = recipes[matchedIdx].outputCount }
+            : default;
+
+        bool outHovered = outRect.Contains(mousePos);
+        GUI.DrawTexture(outRect, outHovered ? slotHoverTex : craftOutTex);
+        if (!outputPreview.IsEmpty)
+        {
+            DrawStackContent(outRect, outputPreview, true);
+            if (outHovered) hoveredName = GetBlockName(outputPreview.blockID);
+        }
+
+        if (outHovered && e.type == EventType.MouseDown && e.button == 0 && matchedIdx >= 0)
+        {
+            CraftFromGrid(recipes[matchedIdx], e.shift);
+            e.Use();
+        }
+
+        // Quick-Craft Recipe Panel (top-right)
+        float recX = px + 266f;
+        float recY = py + 52f;
+        GUI.Label(new Rect(recX, recY - 20f, 240f, 18f), "Quick Recipes", labelStyle);
+        for (int r = 0; r < recipes.Length; r++)
+        {
+            float rowY = recY + r * 30f;
+            CraftingRecipe rec = recipes[r];
+            bool canCraft = CreativeInfiniteMode || HasIngredients(rec);
+
+            Texture2D outIcon = GetBlockIcon(rec.outputID);
+            if (outIcon != null)
+                GUI.DrawTexture(new Rect(recX, rowY + 2f, 22f, 22f), outIcon);
+
+            GUI.Label(new Rect(recX + 28f, rowY + 3f, 270f, 22f), $"{GetBlockName(rec.outputID)} ({rec.label})", labelStyle);
+
+            Rect craftBtn = new Rect(px + panelW - 96f, rowY + 1f, 76f, 24f);
+            GUI.DrawTexture(craftBtn, canCraft ? buttonTex : buttonDisabledTex);
+            if (craftBtn.Contains(mousePos) && e.type == EventType.MouseDown && e.button == 0)
+            {
+                if (canCraft)
+                    QuickCraft(rec);
+                e.Use();
+            }
+            GUI.Label(craftBtn, "Craft", countStyleCenterFallback());
+        }
+
+        // 3x9 Backpack (slots 9..35)
+        float invX = px + (panelW - (9f * slotSize + 8f * gap)) * 0.5f;
+        float invY = py + 216f;
+        GUI.Label(new Rect(invX, invY - 20f, 120f, 18f), "Backpack", labelStyle);
+        for (int row = 0; row < 3; row++)
+        {
+            for (int col = 0; col < 9; col++)
+            {
+                int slotIdx = HotbarSize + row * 9 + col;
+                Rect rect = new Rect(invX + col * (slotSize + gap), invY + row * (slotSize + gap), slotSize, slotSize);
+                DrawAndHandleSlot(rect, ref slots[slotIdx], mousePos, e, false, ref hoveredName);
+            }
+        }
+
+        // 1x9 Hotbar inside inventory panel (slots 0..8)
+        float hotY = invY + 3 * (slotSize + gap) + 12f;
+        for (int col = 0; col < HotbarSize; col++)
+        {
+            Rect rect = new Rect(invX + col * (slotSize + gap), hotY, slotSize, slotSize);
+            DrawAndHandleSlot(rect, ref slots[col], mousePos, e, false, ref hoveredName);
+        }
+
+        // Floating cursor stack
+        if (!cursorStack.IsEmpty)
+        {
+            Rect cursorRect = new Rect(mousePos.x - slotSize * 0.4f, mousePos.y - slotSize * 0.4f, slotSize * 0.8f, slotSize * 0.8f);
+            DrawStackContent(cursorRect, cursorStack, true);
+        }
+        else if (!string.IsNullOrEmpty(hoveredName))
+        {
+            Vector2 size = tooltipStyle.CalcSize(new GUIContent(hoveredName));
+            Rect tipRect = new Rect(mousePos.x + 14f, mousePos.y - 22f, size.x + 14f, 22f);
+            GUI.DrawTexture(tipRect, backdropTex);
+            GUI.Label(tipRect, hoveredName, tooltipStyle);
+        }
+    }
+
+    void DrawAndHandleSlot(Rect rect, ref ItemStack slot, Vector2 mousePos, Event e, bool readOnly, ref string hoveredName)
+    {
+        bool hovered = rect.Contains(mousePos);
+        GUI.DrawTexture(rect, hovered ? slotHoverTex : slotTex);
+
+        if (!slot.IsEmpty)
+        {
+            DrawStackContent(rect, slot, !CreativeInfiniteMode);
+            if (hovered) hoveredName = $"{GetBlockName(slot.blockID)} ({slot.count})";
+        }
+
+        if (readOnly || !hovered || e.type != EventType.MouseDown)
+            return;
+
+        if (e.button == 0)
+        {
+            HandleLeftClickSlot(ref slot);
+            e.Use();
+        }
+        else if (e.button == 1)
+        {
+            HandleRightClickSlot(ref slot);
+            e.Use();
+        }
+    }
+
+    void HandleLeftClickSlot(ref ItemStack slot)
+    {
+        if (cursorStack.IsEmpty)
+        {
+            if (slot.IsEmpty) return;
+            cursorStack = slot;
+            slot.Clear();
+            return;
+        }
+
+        if (slot.IsEmpty)
+        {
+            slot = cursorStack;
+            cursorStack.Clear();
+            return;
+        }
+
+        if (slot.blockID == cursorStack.blockID)
+        {
+            int space = MaxStack - slot.count;
+            int transfer = Mathf.Min(space, cursorStack.count);
+            slot.count += transfer;
+            cursorStack.count -= transfer;
+            if (cursorStack.count <= 0) cursorStack.Clear();
+            return;
+        }
+
+        ItemStack tmp = slot;
+        slot = cursorStack;
+        cursorStack = tmp;
+    }
+
+    void HandleRightClickSlot(ref ItemStack slot)
+    {
+        if (cursorStack.IsEmpty)
+        {
+            if (slot.IsEmpty) return;
+            int take = (slot.count + 1) / 2;
+            cursorStack = new ItemStack { blockID = slot.blockID, count = take };
+            slot.count -= take;
+            if (slot.count <= 0) slot.Clear();
+            return;
+        }
+
+        if (slot.IsEmpty)
+        {
+            slot = new ItemStack { blockID = cursorStack.blockID, count = 1 };
+            cursorStack.count--;
+            if (cursorStack.count <= 0) cursorStack.Clear();
+            return;
+        }
+
+        if (slot.blockID == cursorStack.blockID && slot.count < MaxStack)
+        {
+            slot.count++;
+            cursorStack.count--;
+            if (cursorStack.count <= 0) cursorStack.Clear();
+        }
+    }
+
+    void DrawStackContent(Rect rect, ItemStack stack, bool showCount)
+    {
+        Texture2D icon = GetBlockIcon(stack.blockID);
+        if (icon != null)
+        {
+            float pad = 7f;
+            GUI.DrawTexture(new Rect(rect.x + pad, rect.y + pad, rect.width - pad * 2f, rect.height - pad * 2f), icon);
+        }
+
+        if (showCount && stack.count > 1)
+            GUI.Label(new Rect(rect.x + 2f, rect.y + rect.height - 19f, rect.width - 6f, 18f), stack.count.ToString(), countStyle);
+    }
+
+    int FindMatchingGridRecipe()
+    {
+        for (int r = 0; r < recipes.Length; r++)
+        {
+            if (MatchesGridCells(recipes[r]))
+                return r;
+        }
+        return -1;
+    }
+
+    bool MatchesGridCells(CraftingRecipe recipe)
+    {
+        int requiredTotal = 0;
+        for (int i = 0; i < recipe.ingredients.Length; i++)
+            requiredTotal += recipe.ingredients[i].count;
+
+        int occupiedCells = 0;
+        for (int g = 0; g < craftGrid.Length; g++)
+            if (!craftGrid[g].IsEmpty) occupiedCells++;
+
+        if (occupiedCells != requiredTotal) return false;
+
+        for (int i = 0; i < recipe.ingredients.Length; i++)
+        {
+            int found = 0;
+            byte targetID = recipe.ingredients[i].blockID;
+            for (int g = 0; g < craftGrid.Length; g++)
+                if (craftGrid[g].blockID == targetID && craftGrid[g].count > 0)
+                    found++;
+
+            if (found != recipe.ingredients[i].count)
+                return false;
+        }
+        return true;
+    }
+
+    void CraftFromGrid(CraftingRecipe recipe, bool craftAllToInventory)
+    {
+        if (craftAllToInventory)
+        {
+            while (MatchesGridCells(recipe))
+            {
+                if (!AddItem(recipe.outputID, recipe.outputCount))
+                    break;
+                ConsumeGridIngredients();
+            }
+            return;
+        }
+
+        if (!cursorStack.IsEmpty && (cursorStack.blockID != recipe.outputID || cursorStack.count + recipe.outputCount > MaxStack))
+            return;
+
+        if (cursorStack.IsEmpty)
+            cursorStack = new ItemStack { blockID = recipe.outputID, count = recipe.outputCount };
+        else
+            cursorStack.count += recipe.outputCount;
+
+        ConsumeGridIngredients();
+    }
+
+    void ConsumeGridIngredients()
+    {
+        for (int g = 0; g < craftGrid.Length; g++)
+        {
+            if (craftGrid[g].IsEmpty) continue;
+            craftGrid[g].count--;
+            if (craftGrid[g].count <= 0)
+                craftGrid[g].Clear();
+        }
+    }
+
+    bool HasIngredients(CraftingRecipe recipe)
+    {
+        for (int i = 0; i < recipe.ingredients.Length; i++)
+        {
+            if (CountItem(recipe.ingredients[i].blockID) < recipe.ingredients[i].count)
+                return false;
+        }
+        return true;
+    }
+
+    int CountItem(byte blockID)
+    {
+        int total = 0;
+        for (int i = 0; i < TotalSlots; i++)
+            if (slots[i].blockID == blockID) total += slots[i].count;
+        return total;
+    }
+
+    void QuickCraft(CraftingRecipe recipe)
+    {
+        if (!CreativeInfiniteMode)
+        {
+            if (!HasIngredients(recipe)) return;
+            for (int i = 0; i < recipe.ingredients.Length; i++)
+                RemoveItem(recipe.ingredients[i].blockID, recipe.ingredients[i].count);
+        }
+
+        AddItem(recipe.outputID, recipe.outputCount);
+    }
+
+    void RemoveItem(byte blockID, int amount)
+    {
+        int remaining = amount;
+        for (int i = 0; i < TotalSlots && remaining > 0; i++)
+        {
+            if (slots[i].blockID != blockID) continue;
+            int take = Mathf.Min(remaining, slots[i].count);
+            slots[i].count -= take;
+            remaining -= take;
+            if (slots[i].count <= 0)
+                slots[i].Clear();
+        }
+    }
+
+    void RegisterBlock(byte id, string blockName, Texture2DArray array, int slice)
+    {
+        catalog[id] = new BlockMeta { name = blockName, icon = ExtractSliceIcon(array, slice) };
+    }
+
+    static Texture2D ExtractSliceIcon(Texture2DArray array, int slice)
+    {
+        Texture2D tex = new Texture2D(array.width, array.height, TextureFormat.RGBA32, false)
+        {
+            filterMode = FilterMode.Point
+        };
+        tex.SetPixels(array.GetPixels(slice));
+        tex.Apply();
+        return tex;
+    }
+
+    static Texture2D MakeSolidTex(Color col)
+    {
+        Texture2D tex = new Texture2D(1, 1);
+        tex.SetPixel(0, 0, col);
+        tex.Apply();
+        return tex;
+    }
+
+    void EnsureStyles()
+    {
+        if (headerStyle != null) return;
+
+        headerStyle = new GUIStyle(GUI.skin.label)
+        {
+            fontSize = 15,
+            fontStyle = FontStyle.Bold,
+            alignment = TextAnchor.MiddleLeft
+        };
+        headerStyle.normal.textColor = Color.white;
+
+        labelStyle = new GUIStyle(GUI.skin.label)
+        {
+            fontSize = 12,
+            alignment = TextAnchor.MiddleLeft
+        };
+        labelStyle.normal.textColor = new Color(0.92f, 0.92f, 0.94f, 1f);
+
+        countStyle = new GUIStyle(GUI.skin.label)
+        {
+            fontSize = 12,
+            fontStyle = FontStyle.Bold,
+            alignment = TextAnchor.LowerRight
+        };
+        countStyle.normal.textColor = Color.white;
+
+        tooltipStyle = new GUIStyle(GUI.skin.label)
+        {
+            fontSize = 12,
+            fontStyle = FontStyle.Bold,
+            alignment = TextAnchor.MiddleCenter
+        };
+        tooltipStyle.normal.textColor = Color.white;
+    }
+
+    GUIStyle countStyleCenterFallback() => tooltipStyle;
+
+    void OnDestroy()
+    {
+        foreach (var kvp in catalog)
+            if (kvp.Value.icon != null) Destroy(kvp.Value.icon);
+        catalog.Clear();
+
+        if (backdropTex != null) Destroy(backdropTex);
+        if (panelTex != null) Destroy(panelTex);
+        if (slotTex != null) Destroy(slotTex);
+        if (slotHoverTex != null) Destroy(slotHoverTex);
+        if (craftOutTex != null) Destroy(craftOutTex);
+        if (buttonTex != null) Destroy(buttonTex);
+        if (buttonDisabledTex != null) Destroy(buttonDisabledTex);
+    }
+}

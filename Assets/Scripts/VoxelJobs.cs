@@ -16,6 +16,8 @@ public static class VoxelBlocks
     public const byte IronOre = 7;
     public const byte Water = 8;
     public const byte Glass = 9;
+    public const byte OakPlanks = 10;
+    public const byte StoneBricks = 11;
 
     public static bool IsTransparent(byte id) => id == Water || id == Glass;
     public static bool IsOpaque(byte id) => id != Air && !IsTransparent(id);
@@ -341,6 +343,10 @@ public struct PaddedGreedyMeshJob : IJob
                 return 10; // Slice 9: Water
             case VoxelBlocks.Glass:
                 return 11; // Slice 10: Glass
+            case VoxelBlocks.OakPlanks:
+                return 12; // Slice 11: Oak Planks
+            case VoxelBlocks.StoneBricks:
+                return 13; // Slice 12: Stone Bricks
             default:
                 return 4; // Fallback: Stone
         }

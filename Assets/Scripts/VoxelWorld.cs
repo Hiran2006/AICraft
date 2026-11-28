@@ -208,6 +208,7 @@ public class VoxelWorld : MonoBehaviour
     public Camera playerCamera;
     public VoxelPlayerPhysics playerPhysics;
     public VoxelHotbarUI hotbarUI;
+    public VoxelInventoryUI inventoryUI;
     private readonly Dictionary<Vector3Int, VoxelChunk> chunks = new Dictionary<Vector3Int, VoxelChunk>();
     private readonly Queue<Vector3Int> loadQueue = new Queue<Vector3Int>();
     private readonly HashSet<Vector3Int> queuedSet = new HashSet<Vector3Int>();
@@ -251,9 +252,13 @@ public class VoxelWorld : MonoBehaviour
         underwaterTintTex.SetPixel(0, 0, new Color(0.08f, 0.34f, 0.68f, 0.34f));
         underwaterTintTex.Apply();
 
+        if (inventoryUI == null)
+            inventoryUI = gameObject.AddComponent<VoxelInventoryUI>();
+        inventoryUI.Initialize(runtimeTexArray);
+
         if (hotbarUI == null)
             hotbarUI = gameObject.AddComponent<VoxelHotbarUI>();
-        hotbarUI.Initialize(runtimeTexArray);
+        hotbarUI.Initialize(runtimeTexArray, inventoryUI);
 
         lineMaterial = new Material(Shader.Find("Hidden/Internal-Colored"));
         playerPhysics.IsBlockSolid = IsWorldBlockSolid;
@@ -271,10 +276,18 @@ public class VoxelWorld : MonoBehaviour
 
     void Update()
     {
+        bool uiOpen = inventoryUI != null && inventoryUI.IsOpen;
+        if (playerPhysics != null)
+            playerPhysics.InputPaused = uiOpen;
+
         UpdateStreamingQueue();
         ProcessChunkQueue();
         ProcessPendingUploads();
-        HandleBlockInput();
+
+        if (!uiOpen)
+            HandleBlockInput();
+        else
+            currentTarget.hit = false;
     }
 
     void UpdateStreamingQueue()
@@ -408,14 +421,23 @@ public class VoxelWorld : MonoBehaviour
         if (currentTarget.hit)
         {
             if (Input.GetMouseButtonDown(0))
+            {
+                byte brokenID = GetWorldBlock(currentTarget.blockPos);
                 SetWorldBlock(currentTarget.blockPos, VoxelBlocks.Air);
+                if (inventoryUI != null && brokenID != VoxelBlocks.Air && brokenID != VoxelBlocks.Water)
+                    inventoryUI.AddItem(brokenID, 1);
+            }
 
             if (Input.GetMouseButtonDown(1) && hotbarUI.SelectedBlockID != 0)
             {
                 Vector3Int placePos = currentTarget.blockPos + currentTarget.faceNormal;
-                bool isPlacingWater = hotbarUI.SelectedBlockID == VoxelBlocks.Water;
-                if (isPlacingWater || Vector3.Distance(placePos + Vector3.one * 0.5f, playerPhysics.transform.position + Vector3.up * 0.9f) > 1.1f)
-                    SetWorldBlock(placePos, hotbarUI.SelectedBlockID);
+                byte blockToPlace = hotbarUI.SelectedBlockID;
+                bool isPlacingWater = blockToPlace == VoxelBlocks.Water;
+                if ((isPlacingWater || Vector3.Distance(placePos + Vector3.one * 0.5f, playerPhysics.transform.position + Vector3.up * 0.9f) > 1.1f)
+                    && hotbarUI.TryConsumeSelected())
+                {
+                    SetWorldBlock(placePos, blockToPlace);
+                }
             }
         }
     }
@@ -465,6 +487,8 @@ public class VoxelWorld : MonoBehaviour
     {
         if (playerPhysics != null && playerPhysics.IsEyeUnderwater && underwaterTintTex != null)
             GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), underwaterTintTex);
+
+        if (inventoryUI != null && inventoryUI.IsOpen) return;
 
         // Center-screen crosshair
         float cx = Screen.width * 0.5f;

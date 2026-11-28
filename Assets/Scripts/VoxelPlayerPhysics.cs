@@ -22,6 +22,7 @@ public class VoxelPlayerPhysics : MonoBehaviour
     public Func<Vector3Int, bool> IsBlockSolid;
     public Func<Vector3Int, bool> IsBlockWater;
 
+    public bool InputPaused { get; set; }
     public bool IsInWater { get; private set; }
     public bool IsEyeUnderwater { get; private set; }
 
@@ -31,6 +32,8 @@ public class VoxelPlayerPhysics : MonoBehaviour
 
     void Update()
     {
+        if (InputPaused) return;
+
         // Mouse Look
         float mouseX = Input.GetAxis("Mouse X") * mouseSensitivity;
         float mouseY = Input.GetAxis("Mouse Y") * mouseSensitivity;
