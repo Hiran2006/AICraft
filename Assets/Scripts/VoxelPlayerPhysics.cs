@@ -11,7 +11,19 @@ public class VoxelPlayerPhysics : MonoBehaviour
     public float jumpForce = 8.5f;
     public float gravity = -24f;
 
+    [Header("Water & Buoyancy")]
+    public float swimSpeed = 4.2f;
+    public float waterGravity = -5.5f;
+    public float swimUpAcceleration = 18f;
+    public float maxSwimUpSpeed = 4.8f;
+    public float maxSinkSpeed = -3.2f;
+    public float waterDrag = 4.5f;
+
     public Func<Vector3Int, bool> IsBlockSolid;
+    public Func<Vector3Int, bool> IsBlockWater;
+
+    public bool IsInWater { get; private set; }
+    public bool IsEyeUnderwater { get; private set; }
 
     private Vector3 velocity;
     private bool isGrounded;
@@ -30,28 +42,64 @@ public class VoxelPlayerPhysics : MonoBehaviour
 
         if (IsBlockSolid == null) return;
 
+        float dt = Mathf.Min(Time.deltaTime, 0.05f);
+        float halfW = width * 0.5f;
+
+        IsInWater = IsBlockWater != null && OverlapsPredicate(transform.position, halfW, height * 0.85f, IsBlockWater);
+        Vector3 eyePos = cameraTransform != null ? cameraTransform.position : transform.position + Vector3.up * 1.62f;
+        IsEyeUnderwater = IsBlockWater != null && IsBlockWater(Vector3Int.FloorToInt(eyePos));
+
         // Movement Input
         float h = Input.GetAxisRaw("Horizontal");
         float v = Input.GetAxisRaw("Vertical");
         Vector3 wishDir = (transform.right * h + transform.forward * v).normalized;
 
-        velocity.x = wishDir.x * moveSpeed;
-        velocity.z = wishDir.z * moveSpeed;
-
-        if (isGrounded && Input.GetButtonDown("Jump"))
+        if (IsInWater)
         {
-            velocity.y = jumpForce;
+            velocity.x = wishDir.x * swimSpeed;
+            velocity.z = wishDir.z * swimSpeed;
+
+            if (Input.GetButton("Jump"))
+            {
+                velocity.y += swimUpAcceleration * dt;
+                if (velocity.y > maxSwimUpSpeed)
+                    velocity.y = maxSwimUpSpeed;
+            }
+            else
+            {
+                // Dampen fall velocity on water entry and gently sink
+                velocity.y *= Mathf.Exp(-waterDrag * dt);
+                velocity.y += waterGravity * dt;
+                if (velocity.y < maxSinkSpeed)
+                    velocity.y = maxSinkSpeed;
+            }
+
             isGrounded = false;
         }
+        else
+        {
+            velocity.x = wishDir.x * moveSpeed;
+            velocity.z = wishDir.z * moveSpeed;
 
-        velocity.y += gravity * Time.deltaTime;
-        MoveWithCollisions(velocity * Time.deltaTime);
+            if (isGrounded && Input.GetButtonDown("Jump"))
+            {
+                velocity.y = jumpForce;
+                isGrounded = false;
+            }
+
+            velocity.y += gravity * dt;
+        }
+
+        bool hitHorizontal = MoveWithCollisions(velocity * dt);
+        if (IsInWater && !IsEyeUnderwater && hitHorizontal && Input.GetButton("Jump"))
+            velocity.y = Mathf.Max(velocity.y, 7.4f);
     }
 
-    void MoveWithCollisions(Vector3 delta)
+    bool MoveWithCollisions(Vector3 delta)
     {
         Vector3 pos = transform.position;
         float halfW = width * 0.5f;
+        bool hitHorizontal = false;
 
         pos.y += delta.y;
         isGrounded = false;
@@ -74,6 +122,7 @@ public class VoxelPlayerPhysics : MonoBehaviour
         {
             pos.x -= delta.x;
             velocity.x = 0f;
+            hitHorizontal = true;
         }
 
         pos.z += delta.z;
@@ -81,12 +130,17 @@ public class VoxelPlayerPhysics : MonoBehaviour
         {
             pos.z -= delta.z;
             velocity.z = 0f;
+            hitHorizontal = true;
         }
 
         transform.position = pos;
+        return hitHorizontal;
     }
 
     bool OverlapsSolid(Vector3 footPos, float halfW, float h)
+        => OverlapsPredicate(footPos, halfW, h, IsBlockSolid);
+
+    static bool OverlapsPredicate(Vector3 footPos, float halfW, float h, Func<Vector3Int, bool> predicate)
     {
         int minX = Mathf.FloorToInt(footPos.x - halfW);
         int maxX = Mathf.FloorToInt(footPos.x + halfW);
@@ -98,7 +152,7 @@ public class VoxelPlayerPhysics : MonoBehaviour
         for (int x = minX; x <= maxX; x++)
             for (int y = minY; y <= maxY; y++)
                 for (int z = minZ; z <= maxZ; z++)
-                    if (IsBlockSolid(new Vector3Int(x, y, z)))
+                    if (predicate(new Vector3Int(x, y, z)))
                         return true;
 
         return false;

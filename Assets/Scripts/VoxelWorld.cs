@@ -15,7 +15,7 @@ public class VoxelChunk
     public Mesh Mesh;
     public NativeArray<byte> PaddedVoxels;
 
-    public VoxelChunk(Vector3Int coord, Material material, Transform parent)
+    public VoxelChunk(Vector3Int coord, Material[] materials, Transform parent)
     {
         Coord = coord;
         GameObject = new GameObject($"Chunk_{coord.x}_{coord.y}_{coord.z}");
@@ -24,7 +24,7 @@ public class VoxelChunk
 
         var filter = GameObject.AddComponent<MeshFilter>();
         var renderer = GameObject.AddComponent<MeshRenderer>();
-        renderer.sharedMaterial = material;
+        renderer.sharedMaterials = materials;
 
         Mesh = new Mesh { indexFormat = IndexFormat.UInt32 };
         filter.sharedMesh = Mesh;
@@ -46,7 +46,8 @@ public class VoxelChunk
     public void RebuildMeshImmediate()
     {
         var verts = new NativeList<VoxelVertex>(2048, Allocator.TempJob);
-        var tris = new NativeList<int>(3072, Allocator.TempJob);
+        var opaqueTris = new NativeList<int>(3072, Allocator.TempJob);
+        var transparentTris = new NativeList<int>(512, Allocator.TempJob);
 
         var meshJob = new PaddedGreedyMeshJob
         {
@@ -54,18 +55,24 @@ public class VoxelChunk
             chunkSize = Size,
             paddedSize = PaddedSize,
             vertices = verts,
-            triangles = tris
+            opaqueTriangles = opaqueTris,
+            transparentTriangles = transparentTris
         };
 
         meshJob.Schedule().Complete();
-        UploadToUnityMesh(verts.AsArray(), tris.AsArray());
+        UploadToUnityMesh(verts.AsArray(), opaqueTris.AsArray(), transparentTris.AsArray());
 
         verts.Dispose();
-        tris.Dispose();
+        opaqueTris.Dispose();
+        transparentTris.Dispose();
     }
 
-    private void UploadToUnityMesh(NativeArray<VoxelVertex> verts, NativeArray<int> tris)
+    private void UploadToUnityMesh(NativeArray<VoxelVertex> verts, NativeArray<int> opaqueTris, NativeArray<int> transparentTris)
     {
+        int opaqueCount = opaqueTris.Length;
+        int transparentCount = transparentTris.Length;
+        int totalIndices = opaqueCount + transparentCount;
+
         var meshDataArray = Mesh.AllocateWritableMeshData(1);
         var meshData = meshDataArray[0];
 
@@ -78,13 +85,20 @@ public class VoxelChunk
         };
 
         meshData.SetVertexBufferParams(verts.Length, layout);
-        meshData.SetIndexBufferParams(tris.Length, IndexFormat.UInt32);
+        meshData.SetIndexBufferParams(totalIndices, IndexFormat.UInt32);
 
-        meshData.GetVertexData<VoxelVertex>().CopyFrom(verts);
-        meshData.GetIndexData<int>().CopyFrom(tris);
+        if (verts.Length > 0)
+            meshData.GetVertexData<VoxelVertex>().CopyFrom(verts);
 
-        meshData.subMeshCount = 1;
-        meshData.SetSubMesh(0, new SubMeshDescriptor(0, tris.Length));
+        var indexData = meshData.GetIndexData<int>();
+        if (opaqueCount > 0)
+            NativeArray<int>.Copy(opaqueTris, 0, indexData, 0, opaqueCount);
+        if (transparentCount > 0)
+            NativeArray<int>.Copy(transparentTris, 0, indexData, opaqueCount, transparentCount);
+
+        meshData.subMeshCount = 2;
+        meshData.SetSubMesh(0, new SubMeshDescriptor(0, opaqueCount));
+        meshData.SetSubMesh(1, new SubMeshDescriptor(opaqueCount, transparentCount));
 
         Mesh.ApplyAndDisposeWritableMeshData(meshDataArray, Mesh);
         Mesh.RecalculateBounds();
@@ -101,6 +115,7 @@ public class VoxelChunk
 public class VoxelWorld : MonoBehaviour
 {
     public Material chunkMaterial;
+    public Material transparentMaterial;
     public int renderRadiusChunks = 5;
     public int verticalChunks = 3;
     public int maxChunksGeneratedPerFrame = 3;
@@ -113,6 +128,9 @@ public class VoxelWorld : MonoBehaviour
     private readonly List<Vector3Int> unloadBuffer = new List<Vector3Int>();
 
     private Texture2DArray runtimeTexArray;
+    private Material runtimeTransparentMaterial;
+    private Material[] chunkMaterials;
+    private Texture2D underwaterTintTex;
     private Vector3Int lastPlayerChunk = new Vector3Int(int.MaxValue, int.MaxValue, int.MaxValue);
 
     // Selection wireframe state
@@ -124,12 +142,34 @@ public class VoxelWorld : MonoBehaviour
         runtimeTexArray = VoxelTextureBuilder.BuildDefaultTextureArray();
         chunkMaterial.SetTexture("_BlockTextures", runtimeTexArray);
 
+        if (transparentMaterial == null)
+        {
+            Shader transShader = Shader.Find("Custom/VoxelGreedyTransparent");
+            if (transShader != null)
+            {
+                runtimeTransparentMaterial = new Material(transShader);
+                transparentMaterial = runtimeTransparentMaterial;
+            }
+            else
+            {
+                Debug.LogError("Shader 'Custom/VoxelGreedyTransparent' not found; falling back to opaque material for submesh 1.");
+                transparentMaterial = chunkMaterial;
+            }
+        }
+        transparentMaterial.SetTexture("_BlockTextures", runtimeTexArray);
+        chunkMaterials = new[] { chunkMaterial, transparentMaterial };
+
+        underwaterTintTex = new Texture2D(1, 1);
+        underwaterTintTex.SetPixel(0, 0, new Color(0.08f, 0.34f, 0.68f, 0.34f));
+        underwaterTintTex.Apply();
+
         if (hotbarUI == null)
             hotbarUI = gameObject.AddComponent<VoxelHotbarUI>();
         hotbarUI.Initialize(runtimeTexArray);
 
         lineMaterial = new Material(Shader.Find("Hidden/Internal-Colored"));
         playerPhysics.IsBlockSolid = IsWorldBlockSolid;
+        playerPhysics.IsBlockWater = IsWorldBlockWater;
 
         // Build immediate spawn area synchronously so the player doesn't fall before chunks exist
         Vector3Int startChunk = WorldToChunkCoord(Vector3Int.FloorToInt(playerPhysics.transform.position));
@@ -226,7 +266,7 @@ public class VoxelWorld : MonoBehaviour
 
     void CreateAndBuildChunk(Vector3Int coord)
     {
-        var chunk = new VoxelChunk(coord, chunkMaterial, transform);
+        var chunk = new VoxelChunk(coord, chunkMaterials, transform);
         chunks[coord] = chunk;
 
         var genJob = new GeneratePaddedTerrainJob
@@ -246,12 +286,13 @@ public class VoxelWorld : MonoBehaviour
         if (currentTarget.hit)
         {
             if (Input.GetMouseButtonDown(0))
-                SetWorldBlock(currentTarget.blockPos, 0);
+                SetWorldBlock(currentTarget.blockPos, VoxelBlocks.Air);
 
             if (Input.GetMouseButtonDown(1) && hotbarUI.SelectedBlockID != 0)
             {
                 Vector3Int placePos = currentTarget.blockPos + currentTarget.faceNormal;
-                if (Vector3.Distance(placePos + Vector3.one * 0.5f, playerPhysics.transform.position + Vector3.up * 0.9f) > 1.1f)
+                bool isPlacingWater = hotbarUI.SelectedBlockID == VoxelBlocks.Water;
+                if (isPlacingWater || Vector3.Distance(placePos + Vector3.one * 0.5f, playerPhysics.transform.position + Vector3.up * 0.9f) > 1.1f)
                     SetWorldBlock(placePos, hotbarUI.SelectedBlockID);
             }
         }
@@ -300,6 +341,9 @@ public class VoxelWorld : MonoBehaviour
 
     void OnGUI()
     {
+        if (playerPhysics != null && playerPhysics.IsEyeUnderwater && underwaterTintTex != null)
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), underwaterTintTex);
+
         // Center-screen crosshair
         float cx = Screen.width * 0.5f;
         float cy = Screen.height * 0.5f;
@@ -307,15 +351,19 @@ public class VoxelWorld : MonoBehaviour
         GUI.Box(new Rect(cx - 1f, cy - 8f, 2f, 16f), GUIContent.none);
     }
 
-    public bool IsWorldBlockSolid(Vector3Int worldPos)
+    public byte GetWorldBlock(Vector3Int worldPos)
     {
         Vector3Int chunkCoord = WorldToChunkCoord(worldPos);
         if (!chunks.TryGetValue(chunkCoord, out VoxelChunk chunk))
-            return false;
+            return VoxelBlocks.Air;
 
         Vector3Int local = WorldToLocalCoord(worldPos, chunkCoord);
-        return chunk.GetLocal(local.x, local.y, local.z) != 0;
+        return chunk.GetLocal(local.x, local.y, local.z);
     }
+
+    public bool IsWorldBlockSolid(Vector3Int worldPos) => VoxelBlocks.IsSolid(GetWorldBlock(worldPos));
+
+    public bool IsWorldBlockWater(Vector3Int worldPos) => VoxelBlocks.IsWater(GetWorldBlock(worldPos));
 
     public void SetWorldBlock(Vector3Int worldPos, byte blockID)
     {
@@ -365,6 +413,10 @@ public class VoxelWorld : MonoBehaviour
             chunk.Dispose();
         if (runtimeTexArray != null)
             Destroy(runtimeTexArray);
+        if (runtimeTransparentMaterial != null)
+            Destroy(runtimeTransparentMaterial);
+        if (underwaterTintTex != null)
+            Destroy(underwaterTintTex);
         if (lineMaterial != null)
             Destroy(lineMaterial);
     }

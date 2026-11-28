@@ -4,6 +4,25 @@ using Unity.Collections;
 using Unity.Jobs;
 using Unity.Mathematics;
 
+public static class VoxelBlocks
+{
+    public const byte Air = 0;
+    public const byte Grass = 1;
+    public const byte Dirt = 2;
+    public const byte Stone = 3;
+    public const byte OakLog = 4;
+    public const byte OakLeaves = 5;
+    public const byte CoalOre = 6;
+    public const byte IronOre = 7;
+    public const byte Water = 8;
+    public const byte Glass = 9;
+
+    public static bool IsTransparent(byte id) => id == Water || id == Glass;
+    public static bool IsOpaque(byte id) => id != Air && !IsTransparent(id);
+    public static bool IsSolid(byte id) => id != Air && id != Water;
+    public static bool IsWater(byte id) => id == Water;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 public struct VoxelVertex
 {
@@ -15,6 +34,8 @@ public struct VoxelVertex
 [BurstCompile]
 public struct GeneratePaddedTerrainJob : IJobParallelFor
 {
+    public const int SeaLevel = 14;
+
     [WriteOnly] public NativeArray<byte> paddedVoxels;
     public int3 chunkOriginWorld;
     public int paddedSize;
@@ -31,16 +52,23 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
 
         if (wy <= 0)
         {
-            paddedVoxels[index] = 3; // Stone bedrock
+            paddedVoxels[index] = VoxelBlocks.Stone; // Stone bedrock
             return;
         }
 
         int surfaceY = GetSurfaceHeight(wx, wz);
 
-        // Above ground: check deterministic tree structures
+        // Above ground: check deterministic tree structures, otherwise fill sea-level basins with water
         if (wy > surfaceY)
         {
-            paddedVoxels[index] = SampleTreeVoxel(wx, wy, wz);
+            byte treeVoxel = SampleTreeVoxel(wx, wy, wz);
+            if (treeVoxel != VoxelBlocks.Air)
+            {
+                paddedVoxels[index] = treeVoxel;
+                return;
+            }
+
+            paddedVoxels[index] = (wy <= SeaLevel) ? VoxelBlocks.Water : VoxelBlocks.Air;
             return;
         }
 
@@ -56,18 +84,18 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
 
         if (cheese > cheeseThreshold || (isTunnel && surfaceDepth > 2f))
         {
-            paddedVoxels[index] = 0; // Cave air
+            paddedVoxels[index] = VoxelBlocks.Air; // Cave air
             return;
         }
 
         // Solid ground layers + underground ore pockets
         if (wy == surfaceY)
         {
-            paddedVoxels[index] = 1; // Grass
+            paddedVoxels[index] = (surfaceY >= SeaLevel) ? VoxelBlocks.Grass : VoxelBlocks.Dirt;
         }
         else if (wy >= surfaceY - 3)
         {
-            paddedVoxels[index] = 2; // Dirt
+            paddedVoxels[index] = VoxelBlocks.Dirt;
         }
         else
         {
@@ -75,7 +103,7 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
             float coalNoise = noise.snoise(orePos + new float3(12.3f, 45.6f, 78.9f));
             if (coalNoise > 0.66f)
             {
-                paddedVoxels[index] = 6; // Coal Ore
+                paddedVoxels[index] = VoxelBlocks.CoalOre;
                 return;
             }
 
@@ -84,12 +112,12 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
                 float ironNoise = noise.snoise(orePos * 1.2f + new float3(98.7f, 65.4f, 32.1f));
                 if (ironNoise > 0.70f)
                 {
-                    paddedVoxels[index] = 7; // Iron Ore
+                    paddedVoxels[index] = VoxelBlocks.IronOre;
                     return;
                 }
             }
 
-            paddedVoxels[index] = 3; // Stone
+            paddedVoxels[index] = VoxelBlocks.Stone;
         }
     }
 
@@ -130,6 +158,8 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
                 if (!HasTreeRootAt(tx, tz)) continue;
 
                 int rootY = GetSurfaceHeight(tx, tz);
+                if (rootY <= SeaLevel) continue;
+
                 int trunkHeight = 4 + (int)(math.hash(new int2(tx * 3, tz * 7)) % 3u); // 4..6 blocks tall
                 int canopyBase = rootY + trunkHeight - 2;
                 int canopyTop = rootY + trunkHeight + 1;
@@ -165,12 +195,20 @@ public struct PaddedGreedyMeshJob : IJob
     public int paddedSize;
 
     public NativeList<VoxelVertex> vertices;
-    public NativeList<int> triangles;
+    public NativeList<int> opaqueTriangles;
+    public NativeList<int> transparentTriangles;
 
     public void Execute()
     {
+        NativeArray<int> mask = new NativeArray<int>(chunkSize * chunkSize, Allocator.Temp);
+        RunGreedyPass(false, opaqueTriangles, mask);
+        RunGreedyPass(true, transparentTriangles, mask);
+        mask.Dispose();
+    }
+
+    void RunGreedyPass(bool transparentPass, NativeList<int> targetTriangles, NativeArray<int> mask)
+    {
         int size = chunkSize;
-        NativeArray<int> mask = new NativeArray<int>(size * size, Allocator.Temp);
 
         for (int d = 0; d < 3; d++)
         {
@@ -190,13 +228,7 @@ public struct PaddedGreedyMeshJob : IJob
                     {
                         byte a = GetPaddedVoxel(x.x, x.y, x.z);
                         byte b = GetPaddedVoxel(x.x + q.x, x.y + q.y, x.z + q.z);
-
-                        if ((a != 0) == (b != 0))
-                            mask[n++] = 0;
-                        else if (a != 0)
-                            mask[n++] = EncodeFaceKey(a, d, true);
-                        else
-                            mask[n++] = -EncodeFaceKey(b, d, false);
+                        mask[n++] = EvaluateMaskCell(a, b, d, transparentPass);
                     }
                 }
 
@@ -232,7 +264,7 @@ public struct PaddedGreedyMeshJob : IJob
                             int3 dv = int3.zero; dv[v] = h;
 
                             int texIndex = math.abs(c) - 1;
-                            AddQuad(x, du, dv, d, c > 0, texIndex);
+                            AddQuad(x, du, dv, d, c > 0, texIndex, targetTriangles);
 
                             for (int l = 0; l < h; l++)
                                 for (int k = 0; k < w; k++)
@@ -250,7 +282,31 @@ public struct PaddedGreedyMeshJob : IJob
                 }
             }
         }
-        mask.Dispose();
+    }
+
+    static int EvaluateMaskCell(byte a, byte b, int axis, bool transparentPass)
+    {
+        if (!transparentPass)
+        {
+            bool aOpaque = VoxelBlocks.IsOpaque(a);
+            bool bOpaque = VoxelBlocks.IsOpaque(b);
+            if (aOpaque == bOpaque) return 0;
+            return aOpaque ? EncodeFaceKey(a, axis, true) : -EncodeFaceKey(b, axis, false);
+        }
+
+        bool aTrans = VoxelBlocks.IsTransparent(a);
+        bool bTrans = VoxelBlocks.IsTransparent(b);
+        if (aTrans && b == VoxelBlocks.Air) return EncodeFaceKey(a, axis, true);
+        if (bTrans && a == VoxelBlocks.Air) return -EncodeFaceKey(b, axis, false);
+
+        // Distinct transparent blocks meeting (e.g., Glass next to Water): draw Glass face only to prevent Z-fighting
+        if (aTrans && bTrans && a != b)
+        {
+            if (a == VoxelBlocks.Glass) return EncodeFaceKey(a, axis, true);
+            if (b == VoxelBlocks.Glass) return -EncodeFaceKey(b, axis, false);
+        }
+
+        return 0;
     }
 
     byte GetPaddedVoxel(int x, int y, int z)
@@ -261,32 +317,36 @@ public struct PaddedGreedyMeshJob : IJob
         return paddedVoxels[px + paddedSize * (pz + paddedSize * py)];
     }
 
-    int EncodeFaceKey(byte blockID, int axis, bool positive)
+    static int EncodeFaceKey(byte blockID, int axis, bool positive)
     {
         switch (blockID)
         {
-            case 1: // Grass
+            case VoxelBlocks.Grass:
                 if (axis == 1 && positive) return 1;  // Slice 0: Grass Top
                 if (axis == 1 && !positive) return 3; // Slice 2: Dirt Bottom
                 return 2;                             // Slice 1: Grass Side
-            case 2: // Dirt
+            case VoxelBlocks.Dirt:
                 return 3; // Slice 2: Dirt
-            case 3: // Stone
+            case VoxelBlocks.Stone:
                 return 4; // Slice 3: Stone
-            case 4: // Oak Log
+            case VoxelBlocks.OakLog:
                 return (axis == 1) ? 6 : 5; // Slice 5: Log Top/Bottom | Slice 4: Log Side
-            case 5: // Oak Leaves
+            case VoxelBlocks.OakLeaves:
                 return 7; // Slice 6: Oak Leaves
-            case 6: // Coal Ore
+            case VoxelBlocks.CoalOre:
                 return 8; // Slice 7: Coal Ore
-            case 7: // Iron Ore
+            case VoxelBlocks.IronOre:
                 return 9; // Slice 8: Iron Ore
+            case VoxelBlocks.Water:
+                return 10; // Slice 9: Water
+            case VoxelBlocks.Glass:
+                return 11; // Slice 10: Glass
             default:
                 return 4; // Fallback: Stone
         }
     }
 
-    void AddQuad(int3 origin, int3 du, int3 dv, int axis, bool frontFace, int texIndex)
+    void AddQuad(int3 origin, int3 du, int3 dv, int axis, bool frontFace, int texIndex, NativeList<int> targetTriangles)
     {
         int vStart = vertices.Length;
         float3 p0 = origin;
@@ -324,13 +384,13 @@ public struct PaddedGreedyMeshJob : IJob
 
         if (frontFace)
         {
-            triangles.Add(vStart + 0); triangles.Add(vStart + 1); triangles.Add(vStart + 2);
-            triangles.Add(vStart + 0); triangles.Add(vStart + 2); triangles.Add(vStart + 3);
+            targetTriangles.Add(vStart + 0); targetTriangles.Add(vStart + 1); targetTriangles.Add(vStart + 2);
+            targetTriangles.Add(vStart + 0); targetTriangles.Add(vStart + 2); targetTriangles.Add(vStart + 3);
         }
         else
         {
-            triangles.Add(vStart + 0); triangles.Add(vStart + 2); triangles.Add(vStart + 1);
-            triangles.Add(vStart + 0); triangles.Add(vStart + 3); triangles.Add(vStart + 2);
+            targetTriangles.Add(vStart + 0); targetTriangles.Add(vStart + 2); targetTriangles.Add(vStart + 1);
+            targetTriangles.Add(vStart + 0); targetTriangles.Add(vStart + 3); targetTriangles.Add(vStart + 2);
         }
     }
 }

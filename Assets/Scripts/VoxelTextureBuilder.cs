@@ -2,10 +2,13 @@ using UnityEngine;
 
 public static class VoxelTextureBuilder
 {
+    // Builds a 16x16 crisp pixel-art Texture2DArray in memory:
+    // 0: Grass Top | 1: Grass Side | 2: Dirt | 3: Stone | 4: Oak Log Side
+    // 5: Oak Log Top | 6: Oak Leaves | 7: Coal Ore | 8: Iron Ore | 9: Water | 10: Glass
     public static Texture2DArray BuildDefaultTextureArray()
     {
         const int size = 16;
-        Texture2DArray texArray = new Texture2DArray(size, size, 9, TextureFormat.RGBA32, true)
+        Texture2DArray texArray = new Texture2DArray(size, size, 11, TextureFormat.RGBA32, true)
         {
             filterMode = FilterMode.Point,
             wrapMode = TextureWrapMode.Repeat
@@ -20,6 +23,8 @@ public static class VoxelTextureBuilder
         Color[] leaves = new Color[size * size];
         Color[] coalOre = new Color[size * size];
         Color[] ironOre = new Color[size * size];
+        Color[] water = new Color[size * size];
+        Color[] glass = new Color[size * size];
 
         System.Random rng = new System.Random(42);
 
@@ -58,6 +63,20 @@ public static class VoxelTextureBuilder
                 bool isOreSpeck = ((x * 7 + y * 13) % 19 < 4) && x > 1 && x < 14 && y > 1 && y < 14;
                 coalOre[i] = isOreSpeck ? new Color(0.12f + grain * 0.3f, 0.12f + grain * 0.3f, 0.14f + grain * 0.3f) : sCol;
                 ironOre[i] = isOreSpeck ? new Color(0.82f + grain * 0.5f, 0.66f + grain * 0.5f, 0.53f + grain * 0.5f) : sCol;
+
+                // Translucent water with subtle horizontal ripple bands
+                float ripple = (((x + y * 2) % 7 == 0) ? 0.06f : -0.02f) + grain * 0.25f;
+                water[i] = new Color(0.14f + ripple * 0.5f, 0.48f + ripple, 0.85f + ripple * 0.4f, 0.58f);
+
+                // Framed glass block with diagonal glint streaks
+                bool isFrame = x == 0 || x == size - 1 || y == 0 || y == size - 1;
+                bool isGlint = (x == y + 3 && x >= 3 && x <= 7) || (x == y - 4 && x >= 8 && x <= 11);
+                if (isFrame)
+                    glass[i] = new Color(0.78f, 0.90f, 0.96f, 0.82f);
+                else if (isGlint)
+                    glass[i] = new Color(0.92f, 0.98f, 1.0f, 0.52f);
+                else
+                    glass[i] = new Color(0.72f, 0.88f, 0.96f, 0.16f);
             }
         }
 
@@ -70,6 +89,8 @@ public static class VoxelTextureBuilder
         texArray.SetPixels(leaves, 6);
         texArray.SetPixels(coalOre, 7);
         texArray.SetPixels(ironOre, 8);
+        texArray.SetPixels(water, 9);
+        texArray.SetPixels(glass, 10);
         texArray.Apply(true);
 
         return texArray;

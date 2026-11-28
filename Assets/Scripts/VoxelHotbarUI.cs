@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 public class VoxelHotbarUI : MonoBehaviour
 {
@@ -27,17 +27,15 @@ public class VoxelHotbarUI : MonoBehaviour
         slots = new HotbarSlot[slotCount];
 
         // Populate available block types
-        slots[0] = new HotbarSlot { name = "Grass", blockID = 1, icon = ExtractSliceIcon(blockTextures, 1) };
-        slots[1] = new HotbarSlot { name = "Dirt", blockID = 2, icon = ExtractSliceIcon(blockTextures, 2) };
-        slots[2] = new HotbarSlot { name = "Stone", blockID = 3, icon = ExtractSliceIcon(blockTextures, 3) };
-        slots[3] = new HotbarSlot { name = "Oak Log", blockID = 4, icon = ExtractSliceIcon(blockTextures, 4) };
-        slots[4] = new HotbarSlot { name = "Oak Leaves", blockID = 5, icon = ExtractSliceIcon(blockTextures, 6) };
-        slots[5] = new HotbarSlot { name = "Coal Ore", blockID = 6, icon = ExtractSliceIcon(blockTextures, 7) };
-        slots[6] = new HotbarSlot { name = "Iron Ore", blockID = 7, icon = ExtractSliceIcon(blockTextures, 8) };
-
-        // Leave remaining slots empty (blockID = 0) until more blocks are added
-        for (int i = 7; i < slotCount; i++)
-            slots[i] = new HotbarSlot { name = "", blockID = 0, icon = null };
+        slots[0] = new HotbarSlot { name = "Grass", blockID = VoxelBlocks.Grass, icon = ExtractSliceIcon(blockTextures, 1) };
+        slots[1] = new HotbarSlot { name = "Dirt", blockID = VoxelBlocks.Dirt, icon = ExtractSliceIcon(blockTextures, 2) };
+        slots[2] = new HotbarSlot { name = "Stone", blockID = VoxelBlocks.Stone, icon = ExtractSliceIcon(blockTextures, 3) };
+        slots[3] = new HotbarSlot { name = "Oak Log", blockID = VoxelBlocks.OakLog, icon = ExtractSliceIcon(blockTextures, 4) };
+        slots[4] = new HotbarSlot { name = "Oak Leaves", blockID = VoxelBlocks.OakLeaves, icon = ExtractSliceIcon(blockTextures, 6) };
+        slots[5] = new HotbarSlot { name = "Coal Ore", blockID = VoxelBlocks.CoalOre, icon = ExtractSliceIcon(blockTextures, 7) };
+        slots[6] = new HotbarSlot { name = "Iron Ore", blockID = VoxelBlocks.IronOre, icon = ExtractSliceIcon(blockTextures, 8) };
+        slots[7] = new HotbarSlot { name = "Glass", blockID = VoxelBlocks.Glass, icon = ExtractSliceIcon(blockTextures, 10) };
+        slots[8] = new HotbarSlot { name = "Water", blockID = VoxelBlocks.Water, icon = ExtractSliceIcon(blockTextures, 9) };
 
         bgTex = MakeSolidTex(new Color(0.08f, 0.08f, 0.08f, 0.78f));
         slotInnerTex = MakeSolidTex(new Color(0.22f, 0.22f, 0.22f, 0.85f));
