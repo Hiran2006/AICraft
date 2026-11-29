@@ -270,6 +270,7 @@ public class VoxelWorld : MonoBehaviour
     public VoxelDayNightCycle dayNightCycle;
     public VoxelDebrisSystem debrisSystem;
     public VoxelAudio voxelAudio;
+    public VoxelPauseMenuUI pauseMenuUI;
     public string worldName = "DefaultWorld";
 
     public System.Action<byte> OnBlockMiningHit;
@@ -351,6 +352,10 @@ public class VoxelWorld : MonoBehaviour
         playerPhysics.OnFootstep += voxelAudio.PlayFootstep;
         playerPhysics.OnWaterSplash += () => voxelAudio.PlayWaterSplash();
 
+        if (pauseMenuUI == null)
+            pauseMenuUI = gameObject.AddComponent<VoxelPauseMenuUI>();
+        pauseMenuUI.Initialize(this, playerPhysics, inventoryUI, dayNightCycle);
+
         VoxelSaveSystem.LoadPlayerState(worldName, playerPhysics.transform);
         VoxelSaveSystem.LoadInventoryState(worldName, inventoryUI, hotbarUI);
 
@@ -366,12 +371,26 @@ public class VoxelWorld : MonoBehaviour
 
     void Update()
     {
-        bool uiOpen = inventoryUI != null && inventoryUI.IsOpen;
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            if (inventoryUI != null && inventoryUI.IsOpen)
+                inventoryUI.SetOpen(false);
+            else if (pauseMenuUI != null)
+                pauseMenuUI.SetPaused(!pauseMenuUI.IsPaused);
+        }
+
+        bool paused = pauseMenuUI != null && pauseMenuUI.IsPaused;
+        if (inventoryUI != null)
+            inventoryUI.BlockedByPause = paused;
+
+        bool uiOpen = paused || (inventoryUI != null && inventoryUI.IsOpen);
         if (playerPhysics != null)
             playerPhysics.InputPaused = uiOpen;
         if (dayNightCycle != null)
         {
             dayNightCycle.HideHUD = uiOpen;
+            dayNightCycle.FogViewDistanceChunks = renderRadiusChunks;
+            dayNightCycle.IsEyeUnderwater = playerPhysics != null && playerPhysics.IsEyeUnderwater;
             if (playerPhysics != null)
             {
                 Vector3Int p = Vector3Int.FloorToInt(playerPhysics.transform.position);
@@ -394,6 +413,63 @@ public class VoxelWorld : MonoBehaviour
             currentTarget.hit = false;
             miningProgress = 0f;
         }
+    }
+
+    public void RefreshStreamingAroundPlayer()
+    {
+        lastPlayerChunk = new Vector3Int(int.MaxValue, int.MaxValue, int.MaxValue);
+        UpdateStreamingQueue();
+    }
+
+    public void SaveWorldNow()
+    {
+        if (playerPhysics != null)
+            VoxelSaveSystem.SavePlayerState(worldName, playerPhysics.transform);
+        VoxelSaveSystem.SaveInventoryState(worldName, inventoryUI, hotbarUI);
+
+        foreach (var chunk in chunks.Values)
+        {
+            if (chunk.IsModified)
+            {
+                chunk.CompleteAndDisposePendingBuffers();
+                VoxelSaveSystem.SaveChunk(worldName, chunk);
+            }
+        }
+    }
+
+    public void ResetWorldNow()
+    {
+        loadQueue.Clear();
+        queuedSet.Clear();
+        pendingChunks.Clear();
+
+        foreach (var chunk in chunks.Values)
+            chunk.Dispose();
+        chunks.Clear();
+
+        VoxelSaveSystem.DeleteWorld(worldName);
+
+        if (playerPhysics != null)
+        {
+            playerPhysics.transform.position = new Vector3(0f, 35f, 0f);
+            playerPhysics.transform.rotation = Quaternion.identity;
+            playerPhysics.ResetVelocity();
+        }
+
+        if (inventoryUI != null)
+        {
+            inventoryUI.SetOpen(false);
+            inventoryUI.SetCreativeInfiniteMode(false);
+            inventoryUI.ResetToStarterInventory();
+        }
+        if (hotbarUI != null)
+            hotbarUI.SetSelectedIndex(0);
+
+        lastPlayerChunk = new Vector3Int(int.MaxValue, int.MaxValue, int.MaxValue);
+        Vector3Int startChunk = WorldToChunkCoord(Vector3Int.FloorToInt(playerPhysics != null ? playerPhysics.transform.position : Vector3.zero));
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dz = -1; dz <= 1; dz++)
+                BuildChunkColumnImmediate(startChunk.x + dx, startChunk.z + dz);
     }
 
     void UpdateStreamingQueue()
@@ -767,7 +843,7 @@ public class VoxelWorld : MonoBehaviour
         if (playerPhysics != null && playerPhysics.IsEyeUnderwater && underwaterTintTex != null)
             GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), underwaterTintTex);
 
-        if (inventoryUI != null && inventoryUI.IsOpen) return;
+        if ((inventoryUI != null && inventoryUI.IsOpen) || (pauseMenuUI != null && pauseMenuUI.IsPaused)) return;
 
         // Center-screen crosshair
         float cx = Screen.width * 0.5f;

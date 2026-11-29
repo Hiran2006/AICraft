@@ -18,6 +18,7 @@ Shader "Custom/VoxelGreedyURP"
             #pragma fragment frag
             #pragma target 3.5
             #pragma require 2darray
+            #pragma multi_compile_fog
             #include "UnityCG.cginc"
 
             struct appdata
@@ -36,6 +37,7 @@ Shader "Custom/VoxelGreedyURP"
                 float2 uv        : TEXCOORD1;
                 float  texIndex  : TEXCOORD2;
                 float3 lightData : TEXCOORD3;
+                UNITY_FOG_COORDS(4)
             };
 
             UNITY_DECLARE_TEX2DARRAY(_BlockTextures);
@@ -51,6 +53,7 @@ Shader "Custom/VoxelGreedyURP"
                 o.uv = v.uv;
                 o.texIndex = v.texIndex;
                 o.lightData = v.lightData;
+                UNITY_TRANSFER_FOG(o, o.pos);
                 return o;
             }
 
@@ -76,7 +79,9 @@ Shader "Custom/VoxelGreedyURP"
                 float3 blockGlow = float3(1.00, 0.76, 0.42) * (blockL * blockL * 1.15 + blockL * 0.28);
                 float3 lighting = (skyAmbient + sunContrib + blockGlow) * ao;
 
-                return fixed4(albedo.rgb * lighting, 1.0);
+                fixed4 col = fixed4(albedo.rgb * lighting, 1.0);
+                UNITY_APPLY_FOG(i.fogCoord, col);
+                return col;
             }
             ENDCG
         }

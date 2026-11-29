@@ -11,6 +11,10 @@ public class VoxelDayNightCycle : MonoBehaviour
 
     public int DayCount { get; private set; } = 1;
     public bool HideHUD { get; set; }
+    public bool PauseTime { get; set; }
+    public float TimeScaleMultiplier { get; set; } = 1f;
+    public int FogViewDistanceChunks { get; set; } = 5;
+    public bool IsEyeUnderwater { get; set; }
     public string CurrentBiomeLabel { get; set; } = "Plains";
 
     private static readonly int DayNightActiveId = Shader.PropertyToID("_VoxelDayNightActive");
@@ -44,9 +48,9 @@ public class VoxelDayNightCycle : MonoBehaviour
 
     void Update()
     {
-        if (dayLengthSeconds > 0.1f)
+        if (!PauseTime && dayLengthSeconds > 0.1f)
         {
-            float speed = Input.GetKey(KeyCode.T) ? fastForwardMultiplier : 1f;
+            float speed = (Input.GetKey(KeyCode.T) && !HideHUD) ? fastForwardMultiplier : TimeScaleMultiplier;
             timeOfDay += (Time.deltaTime * speed) / dayLengthSeconds;
             if (timeOfDay >= 1f)
             {
@@ -101,6 +105,28 @@ public class VoxelDayNightCycle : MonoBehaviour
         }
 
         RenderSettings.ambientLight = skyAmbient;
+        RenderSettings.fog = true;
+        RenderSettings.fogMode = FogMode.Linear;
+
+        if (IsEyeUnderwater)
+        {
+            RenderSettings.fogColor = new Color(0.06f, 0.28f, 0.54f);
+            RenderSettings.fogStartDistance = 4f;
+            RenderSettings.fogEndDistance = 24f;
+        }
+        else
+        {
+            Color dayFog = new Color(0.62f, 0.78f, 0.94f);
+            Color sunsetFog = new Color(0.76f, 0.48f, 0.34f);
+            Color nightFog = new Color(0.05f, 0.07f, 0.14f);
+            Color horizonFog = Color.Lerp(nightFog, dayFog, dayFactor);
+            horizonFog = Color.Lerp(horizonFog, sunsetFog, twilight * 0.65f);
+
+            float maxViewDist = Mathf.Max(2, FogViewDistanceChunks) * 16f;
+            RenderSettings.fogColor = horizonFog;
+            RenderSettings.fogStartDistance = maxViewDist * 0.56f;
+            RenderSettings.fogEndDistance = maxViewDist * 0.95f;
+        }
     }
 
     void OnGUI()

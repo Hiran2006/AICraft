@@ -65,7 +65,7 @@ public class VoxelHotbarUI : MonoBehaviour
     void Update()
     {
         if (inventoryUI == null && slots == null) return;
-        if (inventoryUI != null && inventoryUI.IsOpen) return;
+        if (inventoryUI != null && (inventoryUI.IsOpen || inventoryUI.BlockedByPause)) return;
 
         // Number keys 1..9
         for (int i = 0; i < slotCount; i++)
@@ -86,7 +86,7 @@ public class VoxelHotbarUI : MonoBehaviour
     {
         if (bgTex == null) return;
         if (inventoryUI == null && slots == null) return;
-        if (inventoryUI != null && inventoryUI.IsOpen) return;
+        if (inventoryUI != null && (inventoryUI.IsOpen || inventoryUI.BlockedByPause)) return;
 
         float totalWidth = slotCount * slotSize + (slotCount - 1) * slotSpacing + 12f;
         float totalHeight = slotSize + 12f;

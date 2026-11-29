@@ -29,6 +29,13 @@ public class VoxelPlayerPhysics : MonoBehaviour
     public bool IsInWater { get; private set; }
     public bool IsEyeUnderwater { get; private set; }
 
+    public void ResetVelocity()
+    {
+        velocity = Vector3.zero;
+        isGrounded = false;
+        stepDistanceAccum = 0f;
+    }
+
     private Vector3 velocity;
     private bool isGrounded;
     private bool wasInWater;

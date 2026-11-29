@@ -23,6 +23,13 @@ public static class VoxelSaveSystem
         return File.Exists(GetChunkFilePath(worldName, coord));
     }
 
+    public static void DeleteWorld(string worldName)
+    {
+        string dir = Path.Combine(Application.persistentDataPath, "Worlds", worldName);
+        if (Directory.Exists(dir))
+            Directory.Delete(dir, true);
+    }
+
     // RLE-compresses the 16x16x16 interior voxels of a padded 18x18x18 chunk to disk
     public static void SaveChunk(string worldName, VoxelChunk chunk)
     {

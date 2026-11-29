@@ -44,6 +44,7 @@ public class VoxelInventoryUI : MonoBehaviour
     }
 
     public bool IsOpen { get; private set; }
+    public bool BlockedByPause { get; set; }
     public bool CreativeInfiniteMode { get; private set; }
 
     private readonly ItemStack[] slots = new ItemStack[TotalSlots];
@@ -143,7 +144,25 @@ public class VoxelInventoryUI : MonoBehaviour
             }
         };
 
-        // Starter inventory across hotbar + backpack
+        ResetToStarterInventory();
+
+        backdropTex = MakeSolidTex(new Color(0f, 0f, 0f, 0.55f));
+        panelTex = MakeSolidTex(new Color(0.14f, 0.14f, 0.16f, 0.96f));
+        slotTex = MakeSolidTex(new Color(0.24f, 0.24f, 0.27f, 0.95f));
+        slotHoverTex = MakeSolidTex(new Color(0.36f, 0.36f, 0.42f, 0.98f));
+        craftOutTex = MakeSolidTex(new Color(0.20f, 0.28f, 0.22f, 0.98f));
+        buttonTex = MakeSolidTex(new Color(0.25f, 0.44f, 0.30f, 0.95f));
+        buttonDisabledTex = MakeSolidTex(new Color(0.20f, 0.20f, 0.22f, 0.65f));
+    }
+
+    public void ResetToStarterInventory()
+    {
+        for (int i = 0; i < slots.Length; i++)
+            slots[i].Clear();
+        for (int i = 0; i < craftGrid.Length; i++)
+            craftGrid[i].Clear();
+        cursorStack.Clear();
+
         slots[0] = new ItemStack { blockID = VoxelBlocks.Grass, count = 16 };
         slots[1] = new ItemStack { blockID = VoxelBlocks.Dirt, count = 16 };
         slots[2] = new ItemStack { blockID = VoxelBlocks.Stone, count = 16 };
@@ -160,24 +179,14 @@ public class VoxelInventoryUI : MonoBehaviour
         slots[13] = new ItemStack { blockID = VoxelBlocks.Sandstone, count = 8 };
         slots[14] = new ItemStack { blockID = VoxelBlocks.Snow, count = 16 };
         slots[15] = new ItemStack { blockID = VoxelBlocks.Cactus, count = 4 };
-
-        backdropTex = MakeSolidTex(new Color(0f, 0f, 0f, 0.55f));
-        panelTex = MakeSolidTex(new Color(0.14f, 0.14f, 0.16f, 0.96f));
-        slotTex = MakeSolidTex(new Color(0.24f, 0.24f, 0.27f, 0.95f));
-        slotHoverTex = MakeSolidTex(new Color(0.36f, 0.36f, 0.42f, 0.98f));
-        craftOutTex = MakeSolidTex(new Color(0.20f, 0.28f, 0.22f, 0.98f));
-        buttonTex = MakeSolidTex(new Color(0.25f, 0.44f, 0.30f, 0.95f));
-        buttonDisabledTex = MakeSolidTex(new Color(0.20f, 0.20f, 0.22f, 0.65f));
     }
 
     void Update()
     {
-        if (recipes == null) return;
+        if (recipes == null || BlockedByPause) return;
 
         if (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.Tab))
             SetOpen(!IsOpen);
-        else if (IsOpen && Input.GetKeyDown(KeyCode.Escape))
-            SetOpen(false);
     }
 
     public void SetOpen(bool open)
