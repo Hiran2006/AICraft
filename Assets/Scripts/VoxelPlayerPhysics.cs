@@ -20,6 +20,8 @@ public class VoxelPlayerPhysics : MonoBehaviour
     public bool Invulnerable { get; set; }
     public float DamageFlashAlpha { get; private set; }
     public bool IsSprinting { get; private set; }
+    public bool IsGrounded => isGrounded;
+    public float HorizontalSpeed { get; private set; }
 
     [Header("Water & Buoyancy")]
     public float swimSpeed = 4.2f;
@@ -198,6 +200,7 @@ public class VoxelPlayerPhysics : MonoBehaviour
 
         Vector3 moved = transform.position - beforeMove;
         float horizMoved = Mathf.Sqrt(moved.x * moved.x + moved.z * moved.z);
+        HorizontalSpeed = dt > 0.0001f ? (horizMoved / dt) : 0f;
         if (horizMoved > 0.0001f)
         {
             stepDistanceAccum += horizMoved;

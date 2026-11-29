@@ -281,6 +281,7 @@ public class VoxelWorld : MonoBehaviour
     public VoxelDebrisSystem debrisSystem;
     public VoxelAudio voxelAudio;
     public VoxelPauseMenuUI pauseMenuUI;
+    public VoxelViewmodelHand viewmodelHand;
     public string worldName = "DefaultWorld";
     public int worldSeed = 42;
 
@@ -355,28 +356,28 @@ public class VoxelWorld : MonoBehaviour
         heartEmptyTex = MakeSolidTex(new Color(0.16f, 0.16f, 0.18f, 0.85f));
         debugBgTex = MakeSolidTex(new Color(0.05f, 0.06f, 0.09f, 0.72f));
 
+        if (inventoryUI == null)
+            inventoryUI = gameObject.AddComponent<VoxelInventoryUI>();
+        inventoryUI.Initialize(runtimeTexArray);
+
         if (VoxelGameSession.ConsumeSelection(out string selWorld, out int selSeed, out bool selCreative))
         {
             worldName = selWorld;
             worldSeed = selSeed;
-            if (inventoryUI != null && selCreative)
+            if (selCreative)
                 inventoryUI.SetCreativeInfiniteMode(true);
         }
 
         if (VoxelSaveSystem.LoadWorldMeta(worldName, out int savedSeed, out bool creativeDefault))
         {
             worldSeed = savedSeed;
-            if (inventoryUI != null && creativeDefault)
+            if (creativeDefault)
                 inventoryUI.SetCreativeInfiniteMode(true);
         }
         else
         {
-            VoxelSaveSystem.SaveWorldMeta(worldName, worldSeed, inventoryUI != null && inventoryUI.CreativeInfiniteMode);
+            VoxelSaveSystem.SaveWorldMeta(worldName, worldSeed, inventoryUI.CreativeInfiniteMode);
         }
-
-        if (inventoryUI == null)
-            inventoryUI = gameObject.AddComponent<VoxelInventoryUI>();
-        inventoryUI.Initialize(runtimeTexArray);
 
         if (hotbarUI == null)
             hotbarUI = gameObject.AddComponent<VoxelHotbarUI>();
@@ -408,6 +409,11 @@ public class VoxelWorld : MonoBehaviour
         if (pauseMenuUI == null)
             pauseMenuUI = gameObject.AddComponent<VoxelPauseMenuUI>();
         pauseMenuUI.Initialize(this, playerPhysics, inventoryUI, dayNightCycle);
+
+        if (viewmodelHand == null && playerCamera != null)
+            viewmodelHand = gameObject.AddComponent<VoxelViewmodelHand>();
+        if (viewmodelHand != null && playerCamera != null)
+            viewmodelHand.Initialize(playerCamera.transform, playerPhysics, hotbarUI, inventoryUI, chunkMaterial, transparentMaterial);
 
         VoxelSaveSystem.LoadPlayerState(worldName, playerPhysics);
         VoxelSaveSystem.LoadInventoryState(worldName, inventoryUI, hotbarUI);
@@ -449,6 +455,8 @@ public class VoxelWorld : MonoBehaviour
             inventoryUI.BlockedByPause = paused;
 
         bool uiOpen = paused || (inventoryUI != null && inventoryUI.IsOpen);
+        if (viewmodelHand != null)
+            viewmodelHand.Hidden = uiOpen;
         if (playerPhysics != null)
         {
             playerPhysics.InputPaused = uiOpen;
@@ -796,6 +804,7 @@ public class VoxelWorld : MonoBehaviour
                     if (mineHitTimer <= 0f)
                     {
                         OnBlockMiningHit?.Invoke(targetID);
+                        if (viewmodelHand != null) viewmodelHand.TriggerSwing(0.20f);
                         mineHitTimer = 0.22f;
                     }
 
@@ -827,6 +836,7 @@ public class VoxelWorld : MonoBehaviour
                     && hotbarUI.TryConsumeSelected())
                 {
                     SetWorldBlock(placePos, blockToPlace);
+                    if (viewmodelHand != null) viewmodelHand.TriggerSwing(0.20f);
                     OnBlockPlaced?.Invoke(placePos, blockToPlace);
                 }
             }
