@@ -14,6 +14,8 @@ public class VoxelDebrisSystem : MonoBehaviour
         public float age;
         public float lifetime;
         public int slice;
+        public float gravityScale;
+        public bool collideWithWorld;
     }
 
     private const int MaxParticles = 128;
@@ -63,9 +65,82 @@ public class VoxelDebrisSystem : MonoBehaviour
                 size = 0.12f + (float)rng.NextDouble() * 0.10f,
                 age = 0f,
                 lifetime = 0.55f + (float)rng.NextDouble() * 0.35f,
-                slice = slice
+                slice = slice,
+                gravityScale = 1f,
+                collideWithWorld = true
             };
         }
+    }
+
+    public void SpawnFurnaceParticles(Vector3 furnaceCenter)
+    {
+        if (blockMaterial == null || activeCount >= MaxParticles)
+            return;
+
+        bool spawnEmber = rng.NextDouble() < 0.42;
+        int slice = VoxelBlocks.GetParticleTextureSlice(spawnEmber ? VoxelBlocks.Glowstone : VoxelBlocks.CoalOre);
+
+        Vector3 offset = new Vector3(
+            (float)(rng.NextDouble() - 0.5) * 0.42f,
+            0.35f + (float)rng.NextDouble() * 0.25f,
+            (float)(rng.NextDouble() - 0.5) * 0.42f);
+
+        particles[activeCount++] = new DebrisParticle
+        {
+            position = furnaceCenter + offset,
+            velocity = new Vector3(
+                (float)(rng.NextDouble() - 0.5) * 0.25f,
+                0.55f + (float)rng.NextDouble() * 0.55f,
+                (float)(rng.NextDouble() - 0.5) * 0.25f),
+            euler = new Vector3((float)rng.NextDouble() * 360f, (float)rng.NextDouble() * 360f, 0f),
+            spin = new Vector3(40f, 80f, 40f),
+            size = spawnEmber ? (0.055f + (float)rng.NextDouble() * 0.03f) : (0.09f + (float)rng.NextDouble() * 0.05f),
+            age = 0f,
+            lifetime = spawnEmber ? 0.55f : 1.05f,
+            slice = slice,
+            gravityScale = -0.05f,
+            collideWithWorld = false
+        };
+    }
+
+    public void SpawnUnderwaterBubbles(Vector3 origin, int count = 2)
+    {
+        if (blockMaterial == null)
+            return;
+
+        int slice = VoxelBlocks.GetParticleTextureSlice(VoxelBlocks.Water);
+        for (int i = 0; i < count; i++)
+        {
+            if (activeCount >= MaxParticles)
+                break;
+
+            Vector3 offset = new Vector3(
+                (float)(rng.NextDouble() - 0.5) * 1.4f,
+                (float)(rng.NextDouble() - 0.5) * 0.6f,
+                (float)(rng.NextDouble() - 0.5) * 1.4f);
+
+            particles[activeCount++] = new DebrisParticle
+            {
+                position = origin + offset,
+                velocity = new Vector3(
+                    (float)(rng.NextDouble() - 0.5) * 0.25f,
+                    0.85f + (float)rng.NextDouble() * 0.65f,
+                    (float)(rng.NextDouble() - 0.5) * 0.25f),
+                euler = new Vector3((float)rng.NextDouble() * 180f, (float)rng.NextDouble() * 360f, 0f),
+                spin = new Vector3(90f, 120f, 60f),
+                size = 0.055f + (float)rng.NextDouble() * 0.04f,
+                age = 0f,
+                lifetime = 0.70f + (float)rng.NextDouble() * 0.45f,
+                slice = slice,
+                gravityScale = -0.10f,
+                collideWithWorld = false
+            };
+        }
+    }
+
+    public void ClearAllParticles()
+    {
+        activeCount = 0;
     }
 
     void Update()
@@ -83,10 +158,10 @@ public class VoxelDebrisSystem : MonoBehaviour
                 continue;
             }
 
-            p.velocity.y -= 20f * dt;
+            p.velocity.y -= 20f * p.gravityScale * dt;
             Vector3 nextPos = p.position + p.velocity * dt;
 
-            if (isSolid != null && isSolid(Vector3Int.FloorToInt(nextPos)))
+            if (p.collideWithWorld && isSolid != null && isSolid(Vector3Int.FloorToInt(nextPos)))
             {
                 nextPos = p.position;
                 p.velocity.y = Mathf.Abs(p.velocity.y) * 0.32f;

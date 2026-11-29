@@ -31,6 +31,7 @@ public class VoxelMobSystem : MonoBehaviour
         public float attackCooldown;
         public float hurtFlashTimer;
         public float panicTimer;
+        public float soundCooldown;
         public bool isGrounded;
     }
 
@@ -139,7 +140,13 @@ public class VoxelMobSystem : MonoBehaviour
         bestMob.isGrounded = false;
 
         if (voxelAudio != null)
+        {
             voxelAudio.PlayMiningHit(bestMob.type == MobType.Sheep ? VoxelBlocks.OakLeaves : VoxelBlocks.Stone);
+            if (bestMob.type == MobType.Sheep)
+                voxelAudio.PlaySheepBaa(0.32f);
+            else
+                voxelAudio.PlayZombieGroan(0.34f);
+        }
 
         if (bestMob.health <= 0)
             KillMob(bestMob);
@@ -276,7 +283,8 @@ public class VoxelMobSystem : MonoBehaviour
             height = type == MobType.Sheep ? 1.05f : 1.85f,
             health = type == MobType.Sheep ? 8 : 16,
             moveSpeed = type == MobType.Sheep ? 1.8f : 3.2f,
-            wanderTimer = 1f + (float)rng.NextDouble() * 2f
+            wanderTimer = 1f + (float)rng.NextDouble() * 2f,
+            soundCooldown = 2f + (float)rng.NextDouble() * 5.5f
         };
 
         m.root = new GameObject($"Mob_{type}");
@@ -345,6 +353,25 @@ public class VoxelMobSystem : MonoBehaviour
 
         Vector3 toPlayer = playerTransform.position - m.position;
         float distSq = toPlayer.sqrMagnitude;
+        m.soundCooldown -= dt;
+        if (m.soundCooldown <= 0f)
+        {
+            if (m.type == MobType.Sheep)
+                m.soundCooldown = 6.5f + (float)rng.NextDouble() * 6.5f;
+            else
+                m.soundCooldown = 4.5f + (float)rng.NextDouble() * 5.5f;
+
+            if (voxelAudio != null && distSq < 20f * 20f)
+            {
+                float dist = Mathf.Sqrt(distSq);
+                float vol = Mathf.Clamp01(1f - dist / 20f) * 0.34f;
+                if (vol > 0.04f)
+                {
+                    if (m.type == MobType.Sheep) voxelAudio.PlaySheepBaa(vol);
+                    else voxelAudio.PlayZombieGroan(vol);
+                }
+            }
+        }
         Vector2 wishDir = Vector2.zero;
         float speed = m.moveSpeed;
 

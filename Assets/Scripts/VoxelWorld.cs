@@ -300,7 +300,11 @@ public class VoxelWorld : MonoBehaviour
     private readonly HashSet<Vector3Int> simSet = new HashSet<Vector3Int>();
     private readonly Dictionary<Vector3Int, byte> waterSpreadDepth = new Dictionary<Vector3Int, byte>();
     private readonly HashSet<Vector3Int> dirtySimChunks = new HashSet<Vector3Int>();
+    private readonly List<Vector3Int> burningFurnacesBuffer = new List<Vector3Int>();
     private float simTickTimer;
+    private float furnaceFxTimer;
+    private float furnaceAudioTimer;
+    private float bubbleFxTimer;
 
     private Texture2DArray runtimeTexArray;
     private Material runtimeTransparentMaterial;
@@ -404,6 +408,8 @@ public class VoxelWorld : MonoBehaviour
         OnBlockMiningHit += voxelAudio.PlayMiningHit;
         OnBlockBroken += (_, id) => voxelAudio.PlayBlockBreak(id);
         OnBlockPlaced += (_, id) => voxelAudio.PlayBlockPlace(id);
+        inventoryUI.OnChestOpened += voxelAudio.PlayChestOpen;
+        inventoryUI.OnChestClosed += voxelAudio.PlayChestClose;
 
         lineMaterial = new Material(Shader.Find("Hidden/Internal-Colored"));
         playerPhysics.IsBlockSolid = IsWorldBlockSolid;
@@ -516,6 +522,9 @@ public class VoxelWorld : MonoBehaviour
         ProcessChunkQueue();
         ProcessPendingUploads();
 
+        if (!paused)
+            UpdateAmbientEffects(Time.deltaTime);
+
         if (!uiOpen)
         {
             HandleBlockInput();
@@ -525,6 +534,64 @@ public class VoxelWorld : MonoBehaviour
         {
             currentTarget.hit = false;
             miningProgress = 0f;
+        }
+    }
+
+    void UpdateAmbientEffects(float dt)
+    {
+        if (playerPhysics == null) return;
+        Vector3 playerPos = playerPhysics.transform.position;
+
+        if (inventoryUI != null)
+        {
+            furnaceFxTimer -= dt;
+            furnaceAudioTimer -= dt;
+            if (furnaceFxTimer <= 0f || furnaceAudioTimer <= 0f)
+                inventoryUI.GetBurningFurnacePositions(burningFurnacesBuffer);
+
+            if (furnaceFxTimer <= 0f)
+            {
+                furnaceFxTimer = 0.20f;
+                if (debrisSystem != null)
+                {
+                    for (int i = 0; i < burningFurnacesBuffer.Count; i++)
+                    {
+                        Vector3 center = (Vector3)burningFurnacesBuffer[i] + Vector3.one * 0.5f;
+                        if ((center - playerPos).sqrMagnitude <= 22f * 22f)
+                            debrisSystem.SpawnFurnaceParticles(center);
+                    }
+                }
+            }
+
+            if (furnaceAudioTimer <= 0f)
+            {
+                furnaceAudioTimer = 0.90f;
+                if (voxelAudio != null && burningFurnacesBuffer.Count > 0)
+                {
+                    float bestSq = float.MaxValue;
+                    for (int i = 0; i < burningFurnacesBuffer.Count; i++)
+                    {
+                        float dSq = ((Vector3)burningFurnacesBuffer[i] + Vector3.one * 0.5f - playerPos).sqrMagnitude;
+                        if (dSq < bestSq) bestSq = dSq;
+                    }
+                    if (bestSq <= 16f * 16f)
+                    {
+                        float vol = Mathf.Clamp01(1f - Mathf.Sqrt(bestSq) / 16f) * 0.28f;
+                        if (vol > 0.03f) voxelAudio.PlayFurnaceCrackle(vol);
+                    }
+                }
+            }
+        }
+
+        if (debrisSystem != null && playerPhysics.IsEyeUnderwater && playerCamera != null)
+        {
+            bubbleFxTimer -= dt;
+            if (bubbleFxTimer <= 0f)
+            {
+                bubbleFxTimer = 0.24f;
+                Vector3 bubbleOrigin = playerCamera.transform.position + playerCamera.transform.forward * 1.4f + Vector3.down * 0.3f;
+                debrisSystem.SpawnUnderwaterBubbles(bubbleOrigin, 2);
+            }
         }
     }
 
@@ -590,6 +657,8 @@ public class VoxelWorld : MonoBehaviour
             mobSystem.ClearAllMobs();
         if (pickupSystem != null)
             pickupSystem.ClearAllPickups();
+        if (debrisSystem != null)
+            debrisSystem.ClearAllParticles();
 
         lastPlayerChunk = new Vector3Int(int.MaxValue, int.MaxValue, int.MaxValue);
         Vector3Int startChunk = WorldToChunkCoord(Vector3Int.FloorToInt(playerPhysics != null ? playerPhysics.transform.position : Vector3.zero));

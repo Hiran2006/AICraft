@@ -62,6 +62,8 @@ public class VoxelInventoryUI : MonoBehaviour
     }
 
     public bool IsOpen { get; private set; }
+    public event Action OnChestOpened;
+    public event Action OnChestClosed;
     public bool BlockedByPause { get; set; }
     public bool CreativeInfiniteMode { get; private set; }
     public ContainerMode ActiveContainer { get; private set; }
@@ -402,6 +404,7 @@ public class VoxelInventoryUI : MonoBehaviour
         activeContainerPos = pos;
         ActiveContainer = ContainerMode.Chest;
         SetOpen(true);
+        OnChestOpened?.Invoke();
     }
 
     public void OpenFurnace(Vector3Int pos)
@@ -462,6 +465,16 @@ public class VoxelInventoryUI : MonoBehaviour
 
     public Dictionary<Vector3Int, ItemStack[]> GetChestsMap() => chests;
     public Dictionary<Vector3Int, FurnaceState> GetFurnacesMap() => furnaces;
+
+    public void GetBurningFurnacePositions(List<Vector3Int> results)
+    {
+        results.Clear();
+        foreach (var kvp in furnaces)
+        {
+            if (kvp.Value.burnRemaining > 0f)
+                results.Add(kvp.Key);
+        }
+    }
 
     void Update()
     {
@@ -559,10 +572,12 @@ public class VoxelInventoryUI : MonoBehaviour
 
         if (!IsOpen)
         {
+            bool wasChest = ActiveContainer == ContainerMode.Chest;
             ActiveContainer = ContainerMode.None;
             ReturnTempItemsToInventory();
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
+            if (wasChest) OnChestClosed?.Invoke();
         }
         else
         {

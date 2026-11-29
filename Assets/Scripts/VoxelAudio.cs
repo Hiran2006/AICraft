@@ -12,7 +12,12 @@ public class VoxelAudio : MonoBehaviour
         Glass,
         Water,
         Hurt,
-        Pickup
+        Pickup,
+        SheepBaa,
+        ZombieGroan,
+        ChestOpen,
+        ChestClose,
+        FurnaceCrackle
     }
 
     private AudioSource source;
@@ -33,9 +38,24 @@ public class VoxelAudio : MonoBehaviour
         clips[SoundCategory.Water] = BuildWaterClip("VoxWater", 0.22f, 0.34f);
         clips[SoundCategory.Hurt] = BuildThudNoiseClip("VoxHurt", 0.14f, 110f, 0.50f);
         clips[SoundCategory.Pickup] = BuildPickupClip("VoxPickup", 0.08f, 0.28f);
+        clips[SoundCategory.SheepBaa] = BuildSheepBaaClip("VoxSheepBaa", 0.36f, 0.32f);
+        clips[SoundCategory.ZombieGroan] = BuildZombieGroanClip("VoxZombieGroan", 0.48f, 0.36f);
+        clips[SoundCategory.ChestOpen] = BuildChestCreakClip("VoxChestOpen", 0.24f, true, 0.34f);
+        clips[SoundCategory.ChestClose] = BuildChestCreakClip("VoxChestClose", 0.20f, false, 0.34f);
+        clips[SoundCategory.FurnaceCrackle] = BuildFurnaceCrackleClip("VoxFurnace", 0.38f, 0.28f);
     }
 
     public void PlayPickupPop() => PlayCategory(SoundCategory.Pickup, 0.36f, 0.94f, 1.15f);
+
+    public void PlaySheepBaa(float volume = 0.32f) => PlayCategory(SoundCategory.SheepBaa, volume, 0.90f, 1.12f);
+
+    public void PlayZombieGroan(float volume = 0.36f) => PlayCategory(SoundCategory.ZombieGroan, volume, 0.85f, 1.08f);
+
+    public void PlayChestOpen() => PlayCategory(SoundCategory.ChestOpen, 0.42f, 0.96f, 1.05f);
+
+    public void PlayChestClose() => PlayCategory(SoundCategory.ChestClose, 0.44f, 0.94f, 1.04f);
+
+    public void PlayFurnaceCrackle(float volume = 0.26f) => PlayCategory(SoundCategory.FurnaceCrackle, volume, 0.88f, 1.15f);
 
     public void PlayDamageHurt() => PlayCategory(SoundCategory.Hurt, 0.62f, 0.92f, 1.06f);
 
@@ -236,6 +256,101 @@ public class VoxelAudio : MonoBehaviour
             float freq = Mathf.Lerp(540f, 1180f, t);
             phase += 2f * Mathf.PI * freq / sampleRate;
             data[i] = Mathf.Sin(phase) * env * amp;
+        }
+
+        return CreateClip(clipName, samples, sampleRate, data);
+    }
+
+    AudioClip BuildSheepBaaClip(string clipName, float duration, float amp)
+    {
+        const int sampleRate = 22050;
+        int samples = Mathf.Max(1, Mathf.RoundToInt(duration * sampleRate));
+        float[] data = new float[samples];
+        float phase = 0f;
+
+        for (int i = 0; i < samples; i++)
+        {
+            float t = (float)i / samples;
+            float sec = i / (float)sampleRate;
+            float env = Mathf.Clamp01(t * 14f) * Mathf.Clamp01((1f - t) * 4.5f);
+            float vibrato = 1f + 0.08f * Mathf.Sin(2f * Mathf.PI * 19f * sec);
+            float f = Mathf.Lerp(198f, 166f, t) * vibrato;
+            phase += 2f * Mathf.PI * f / sampleRate;
+            float nasal = Mathf.Sin(phase) * 0.55f + Mathf.Sin(phase * 2f) * 0.30f + Mathf.Sin(phase * 3f) * 0.15f;
+            float bleatAM = 0.72f + 0.28f * Mathf.Sin(2f * Mathf.PI * 17f * sec);
+            data[i] = nasal * bleatAM * env * amp;
+        }
+
+        return CreateClip(clipName, samples, sampleRate, data);
+    }
+
+    AudioClip BuildZombieGroanClip(string clipName, float duration, float amp)
+    {
+        const int sampleRate = 22050;
+        int samples = Mathf.Max(1, Mathf.RoundToInt(duration * sampleRate));
+        float[] data = new float[samples];
+        float phase = 0f;
+        float lp = 0f;
+
+        for (int i = 0; i < samples; i++)
+        {
+            float t = (float)i / samples;
+            float sec = i / (float)sampleRate;
+            float env = Mathf.Clamp01(t * 8f) * Mathf.Exp(-t * 2.1f);
+            float f = Mathf.Lerp(94f, 64f, t) + 5f * Mathf.Sin(2f * Mathf.PI * 7f * sec);
+            phase += 2f * Mathf.PI * f / sampleRate;
+            float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp = Mathf.Lerp(lp, white, 0.14f);
+            float growl = Mathf.Sin(phase) * 0.65f + Mathf.Sin(phase * 1.5f) * 0.35f;
+            data[i] = (growl * 0.75f + lp * 0.35f) * env * amp;
+        }
+
+        return CreateClip(clipName, samples, sampleRate, data);
+    }
+
+    AudioClip BuildChestCreakClip(string clipName, float duration, bool opening, float amp)
+    {
+        const int sampleRate = 22050;
+        int samples = Mathf.Max(1, Mathf.RoundToInt(duration * sampleRate));
+        float[] data = new float[samples];
+        float phase = 0f;
+
+        for (int i = 0; i < samples; i++)
+        {
+            float t = (float)i / samples;
+            float env = Mathf.Sin(Mathf.PI * Mathf.Clamp01(t));
+            float f = opening ? Mathf.Lerp(175f, 320f, t) : Mathf.Lerp(300f, 145f, t);
+            phase += 2f * Mathf.PI * f / sampleRate;
+            float wood = Mathf.Sin(phase) * 0.55f + Mathf.Sin(phase * 2.1f) * 0.25f;
+            float latch = (!opening && t > 0.72f)
+                ? (float)(rng.NextDouble() * 2.0 - 1.0) * Mathf.Exp(-(t - 0.72f) * 45f) * 0.9f
+                : (opening && t < 0.15f ? (float)(rng.NextDouble() * 2.0 - 1.0) * 0.45f : 0f);
+            data[i] = (wood * env + latch) * amp;
+        }
+
+        return CreateClip(clipName, samples, sampleRate, data);
+    }
+
+    AudioClip BuildFurnaceCrackleClip(string clipName, float duration, float amp)
+    {
+        const int sampleRate = 22050;
+        int samples = Mathf.Max(1, Mathf.RoundToInt(duration * sampleRate));
+        float[] data = new float[samples];
+        float lp = 0f;
+        float crackEnv = 0f;
+
+        for (int i = 0; i < samples; i++)
+        {
+            float t = (float)i / samples;
+            float globalEnv = Mathf.Sin(Mathf.PI * Mathf.Clamp01(t));
+            float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp = Mathf.Lerp(lp, white, 0.08f);
+
+            if (rng.NextDouble() < 0.0025)
+                crackEnv = 1.0f;
+            crackEnv *= 0.96f;
+
+            data[i] = (lp * 0.55f + white * crackEnv * 0.85f) * globalEnv * amp;
         }
 
         return CreateClip(clipName, samples, sampleRate, data);
