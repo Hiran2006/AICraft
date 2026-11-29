@@ -29,6 +29,59 @@ public static class VoxelBlocks
     public static bool IsSolid(byte id) => id != Air && id != Water;
     public static bool IsWater(byte id) => id == Water;
     public static byte GetEmission(byte id) => (id == Glowstone) ? (byte)15 : (byte)0;
+
+    public static float GetBreakDuration(byte id)
+    {
+        switch (id)
+        {
+            case OakLeaves:
+            case Glass:
+            case Snow:
+            case Sand:
+                return 0.25f;
+            case Dirt:
+            case Grass:
+            case Cactus:
+                return 0.45f;
+            case OakLog:
+            case OakPlanks:
+                return 0.85f;
+            case Stone:
+            case StoneBricks:
+            case Sandstone:
+            case CoalOre:
+            case Glowstone:
+                return 1.20f;
+            case IronOre:
+                return 1.60f;
+            default:
+                return 0.50f;
+        }
+    }
+
+    public static int GetParticleTextureSlice(byte id)
+    {
+        switch (id)
+        {
+            case Grass: return 1;
+            case Dirt: return 2;
+            case Stone: return 3;
+            case OakLog: return 4;
+            case OakLeaves: return 6;
+            case CoalOre: return 7;
+            case IronOre: return 8;
+            case Water: return 9;
+            case Glass: return 10;
+            case OakPlanks: return 11;
+            case StoneBricks: return 12;
+            case Glowstone: return 13;
+            case Sand: return 14;
+            case Sandstone: return 15;
+            case Snow: return 16;
+            case Cactus: return 17;
+            default: return 3;
+        }
+    }
 }
 
 [StructLayout(LayoutKind.Sequential)]

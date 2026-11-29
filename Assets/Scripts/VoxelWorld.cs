@@ -268,7 +268,12 @@ public class VoxelWorld : MonoBehaviour
     public VoxelHotbarUI hotbarUI;
     public VoxelInventoryUI inventoryUI;
     public VoxelDayNightCycle dayNightCycle;
+    public VoxelDebrisSystem debrisSystem;
     public string worldName = "DefaultWorld";
+
+    public System.Action<byte> OnBlockMiningHit;
+    public System.Action<Vector3Int, byte> OnBlockBroken;
+    public System.Action<Vector3Int, byte> OnBlockPlaced;
     private readonly Dictionary<Vector3Int, VoxelChunk> chunks = new Dictionary<Vector3Int, VoxelChunk>();
     private readonly Queue<Vector3Int> loadQueue = new Queue<Vector3Int>();
     private readonly HashSet<Vector3Int> queuedSet = new HashSet<Vector3Int>();
@@ -282,9 +287,13 @@ public class VoxelWorld : MonoBehaviour
     private Texture2D underwaterTintTex;
     private Vector3Int lastPlayerChunk = new Vector3Int(int.MaxValue, int.MaxValue, int.MaxValue);
 
-    // Selection wireframe state
+    // Selection wireframe & progressive mining state
     private VoxelRaycast.HitInfo currentTarget;
     private Material lineMaterial;
+    private Vector3Int miningBlockPos;
+    private float miningProgress;
+    private float breakCooldown;
+    private float mineHitTimer;
 
     void Start()
     {
@@ -322,6 +331,10 @@ public class VoxelWorld : MonoBehaviour
 
         if (dayNightCycle == null)
             dayNightCycle = gameObject.AddComponent<VoxelDayNightCycle>();
+
+        if (debrisSystem == null)
+            debrisSystem = gameObject.AddComponent<VoxelDebrisSystem>();
+        debrisSystem.Initialize(chunkMaterial, IsWorldBlockSolid);
 
         lineMaterial = new Material(Shader.Find("Hidden/Internal-Colored"));
         playerPhysics.IsBlockSolid = IsWorldBlockSolid;
@@ -366,7 +379,10 @@ public class VoxelWorld : MonoBehaviour
         if (!uiOpen)
             HandleBlockInput();
         else
+        {
             currentTarget.hit = false;
+            miningProgress = 0f;
+        }
     }
 
     void UpdateStreamingQueue()
@@ -587,16 +603,53 @@ public class VoxelWorld : MonoBehaviour
 
     void HandleBlockInput()
     {
+        if (breakCooldown > 0f)
+            breakCooldown -= Time.deltaTime;
+
         currentTarget = VoxelRaycast.Raycast(playerCamera.transform.position, playerCamera.transform.forward, 6f, IsWorldBlockSolid);
 
         if (currentTarget.hit)
         {
-            if (Input.GetMouseButtonDown(0))
+            if (Input.GetMouseButton(0) && breakCooldown <= 0f)
             {
-                byte brokenID = GetWorldBlock(currentTarget.blockPos);
-                SetWorldBlock(currentTarget.blockPos, VoxelBlocks.Air);
-                if (inventoryUI != null && brokenID != VoxelBlocks.Air && brokenID != VoxelBlocks.Water)
-                    inventoryUI.AddItem(brokenID, 1);
+                if (currentTarget.blockPos != miningBlockPos)
+                {
+                    miningBlockPos = currentTarget.blockPos;
+                    miningProgress = 0f;
+                    mineHitTimer = 0f;
+                }
+
+                byte targetID = GetWorldBlock(currentTarget.blockPos);
+                if (targetID != VoxelBlocks.Air && targetID != VoxelBlocks.Water)
+                {
+                    bool creative = inventoryUI != null && inventoryUI.CreativeInfiniteMode;
+                    float duration = creative ? 0.08f : VoxelBlocks.GetBreakDuration(targetID);
+                    miningProgress += Time.deltaTime / Mathf.Max(0.05f, duration);
+
+                    mineHitTimer -= Time.deltaTime;
+                    if (mineHitTimer <= 0f)
+                    {
+                        OnBlockMiningHit?.Invoke(targetID);
+                        mineHitTimer = 0.22f;
+                    }
+
+                    if (miningProgress >= 1f)
+                    {
+                        SetWorldBlock(currentTarget.blockPos, VoxelBlocks.Air);
+                        if (inventoryUI != null)
+                            inventoryUI.AddItem(targetID, 1);
+                        if (debrisSystem != null)
+                            debrisSystem.SpawnBreakBurst(currentTarget.blockPos, targetID);
+                        OnBlockBroken?.Invoke(currentTarget.blockPos, targetID);
+
+                        miningProgress = 0f;
+                        breakCooldown = 0.12f;
+                    }
+                }
+            }
+            else if (!Input.GetMouseButton(0))
+            {
+                miningProgress = 0f;
             }
 
             if (Input.GetMouseButtonDown(1) && hotbarUI.SelectedBlockID != 0)
@@ -608,12 +661,17 @@ public class VoxelWorld : MonoBehaviour
                     && hotbarUI.TryConsumeSelected())
                 {
                     SetWorldBlock(placePos, blockToPlace);
+                    OnBlockPlaced?.Invoke(placePos, blockToPlace);
                 }
             }
         }
+        else
+        {
+            miningProgress = 0f;
+        }
     }
 
-    // Draws a crisp black selection outline around the targeted voxel + center crosshair
+    // Draws a crisp black selection outline + progressive mining cracks on the targeted voxel
     void OnRenderObject()
     {
         if (!currentTarget.hit || lineMaterial == null) return;
@@ -644,8 +702,47 @@ public class VoxelWorld : MonoBehaviour
         DrawEdge(new Vector3(max.x, min.y, max.z), new Vector3(max.x, max.y, max.z));
         DrawEdge(new Vector3(min.x, min.y, max.z), new Vector3(min.x, max.y, max.z));
 
+        if (miningProgress > 0.02f)
+            DrawBlockCracks(currentTarget.blockPos, currentTarget.faceNormal, miningProgress);
+
         GL.End();
         GL.PopMatrix();
+    }
+
+    static void DrawBlockCracks(Vector3Int blockPos, Vector3Int normal, float progress)
+    {
+        Vector3 n = (normal == Vector3Int.zero) ? Vector3.up : (Vector3)normal;
+        Vector3 t1 = Mathf.Abs(n.y) < 0.9f ? Vector3.Cross(n, Vector3.up).normalized : Vector3.right;
+        Vector3 t2 = Vector3.Cross(n, t1).normalized;
+        Vector3 faceCenter = (Vector3)blockPos + Vector3.one * 0.5f + n * 0.506f;
+
+        int stage = Mathf.Clamp(Mathf.CeilToInt(progress * 5f), 1, 5);
+        GL.Color(new Color(0.06f, 0.06f, 0.06f, 0.88f));
+
+        // Branching crack rays radiating outward across stages 1..5
+        Vector2[] dirs =
+        {
+            new Vector2( 0.42f,  0.34f),
+            new Vector2(-0.38f,  0.40f),
+            new Vector2( 0.36f, -0.41f),
+            new Vector2(-0.44f, -0.32f),
+            new Vector2( 0.08f,  0.46f),
+            new Vector2(-0.46f,  0.06f),
+            new Vector2( 0.45f, -0.08f),
+            new Vector2(-0.10f, -0.45f)
+        };
+
+        float reach = 0.16f + stage * 0.17f;
+        int rays = Mathf.Min(dirs.Length, 2 + stage + (stage >= 4 ? 1 : 0));
+        for (int i = 0; i < rays; i++)
+        {
+            Vector2 d = dirs[i] * reach;
+            Vector2 mid = d * 0.55f + new Vector2(-d.y, d.x) * 0.18f;
+            Vector3 pMid = faceCenter + t1 * mid.x + t2 * mid.y;
+            Vector3 pEnd = faceCenter + t1 * d.x + t2 * d.y;
+            DrawEdge(faceCenter, pMid);
+            DrawEdge(pMid, pEnd);
+        }
     }
 
     static void DrawEdge(Vector3 a, Vector3 b)
@@ -666,6 +763,13 @@ public class VoxelWorld : MonoBehaviour
         float cy = Screen.height * 0.5f;
         GUI.Box(new Rect(cx - 8f, cy - 1f, 16f, 2f), GUIContent.none);
         GUI.Box(new Rect(cx - 1f, cy - 8f, 2f, 16f), GUIContent.none);
+
+        if (miningProgress > 0.02f)
+        {
+            float barW = 46f;
+            GUI.Box(new Rect(cx - barW * 0.5f, cy + 16f, barW, 6f), GUIContent.none);
+            GUI.DrawTexture(new Rect(cx - barW * 0.5f + 1f, cy + 17f, (barW - 2f) * Mathf.Clamp01(miningProgress), 4f), Texture2D.whiteTexture);
+        }
     }
 
     public byte GetWorldBlock(Vector3Int worldPos)
