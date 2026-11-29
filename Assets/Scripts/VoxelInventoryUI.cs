@@ -124,6 +124,9 @@ public class VoxelInventoryUI : MonoBehaviour
         RegisterCustomItem(VoxelBlocks.StoneShovel, "Stone Shovel");
         RegisterCustomItem(VoxelBlocks.IronShovel, "Iron Shovel");
         RegisterCustomItem(VoxelBlocks.Apple, "Apple");
+        RegisterCustomItem(VoxelBlocks.WoodSword, "Wood Sword");
+        RegisterCustomItem(VoxelBlocks.StoneSword, "Stone Sword");
+        RegisterCustomItem(VoxelBlocks.IronSword, "Iron Sword");
 
         recipes = new[]
         {
@@ -282,6 +285,27 @@ public class VoxelInventoryUI : MonoBehaviour
             },
             new CraftingRecipe
             {
+                outputID = VoxelBlocks.WoodSword,
+                outputCount = 1,
+                label = "2 Planks -> Wood Sword",
+                ingredients = new[] { new RecipeIngredient { blockID = VoxelBlocks.OakPlanks, count = 2 } }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.StoneSword,
+                outputCount = 1,
+                label = "2 Stone -> Stone Sword",
+                ingredients = new[] { new RecipeIngredient { blockID = VoxelBlocks.Stone, count = 2 } }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.IronSword,
+                outputCount = 1,
+                label = "2 Ingots -> Iron Sword",
+                ingredients = new[] { new RecipeIngredient { blockID = VoxelBlocks.IronIngot, count = 2 } }
+            },
+            new CraftingRecipe
+            {
                 outputID = VoxelBlocks.CraftingTable,
                 outputCount = 1,
                 label = "4 Planks -> Crafting Table",
@@ -362,6 +386,7 @@ public class VoxelInventoryUI : MonoBehaviour
         slots[18] = new ItemStack { blockID = VoxelBlocks.CraftingTable, count = 1 };
         slots[19] = new ItemStack { blockID = VoxelBlocks.Furnace, count = 1 };
         slots[20] = new ItemStack { blockID = VoxelBlocks.Chest, count = 1 };
+        slots[21] = new ItemStack { blockID = VoxelBlocks.WoodSword, count = 1 };
     }
 
     public void OpenCraftingTable()

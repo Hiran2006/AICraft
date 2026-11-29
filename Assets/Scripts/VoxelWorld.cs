@@ -282,6 +282,7 @@ public class VoxelWorld : MonoBehaviour
     public VoxelAudio voxelAudio;
     public VoxelPauseMenuUI pauseMenuUI;
     public VoxelViewmodelHand viewmodelHand;
+    public VoxelMobSystem mobSystem;
     public string worldName = "DefaultWorld";
     public int worldSeed = 42;
 
@@ -421,6 +422,19 @@ public class VoxelWorld : MonoBehaviour
         if (viewmodelHand != null && playerCamera != null)
             viewmodelHand.Initialize(playerCamera.transform, playerPhysics, hotbarUI, inventoryUI, chunkMaterial, transparentMaterial);
 
+        if (mobSystem == null)
+            mobSystem = gameObject.AddComponent<VoxelMobSystem>();
+        mobSystem.Initialize(
+            playerPhysics != null ? playerPhysics.transform : null,
+            playerPhysics,
+            dayNightCycle,
+            inventoryUI,
+            voxelAudio,
+            IsWorldBlockSolid,
+            IsWorldBlockWater,
+            GetWorldBlock,
+            GetBlockLightAt);
+
         VoxelSaveSystem.LoadPlayerState(worldName, playerPhysics);
         VoxelSaveSystem.LoadInventoryState(worldName, inventoryUI, hotbarUI);
         VoxelSaveSystem.LoadContainers(worldName, inventoryUI);
@@ -559,6 +573,8 @@ public class VoxelWorld : MonoBehaviour
         }
         if (hotbarUI != null)
             hotbarUI.SetSelectedIndex(0);
+        if (mobSystem != null)
+            mobSystem.ClearAllMobs();
 
         lastPlayerChunk = new Vector3Int(int.MaxValue, int.MaxValue, int.MaxValue);
         Vector3Int startChunk = WorldToChunkCoord(Vector3Int.FloorToInt(playerPhysics != null ? playerPhysics.transform.position : Vector3.zero));
@@ -788,6 +804,18 @@ public class VoxelWorld : MonoBehaviour
         if (breakCooldown > 0f)
             breakCooldown -= Time.deltaTime;
 
+        if (Input.GetMouseButtonDown(0) && mobSystem != null && playerCamera != null)
+        {
+            int dmg = VoxelBlocks.GetAttackDamage(hotbarUI != null ? hotbarUI.SelectedBlockID : (byte)0);
+            if (mobSystem.TryAttackMob(playerCamera.transform.position, playerCamera.transform.forward, 4.5f, dmg))
+            {
+                if (viewmodelHand != null) viewmodelHand.TriggerSwing(0.20f);
+                miningProgress = 0f;
+                breakCooldown = 0.22f;
+                return;
+            }
+        }
+
         currentTarget = VoxelRaycast.Raycast(playerCamera.transform.position, playerCamera.transform.forward, 6f, IsWorldBlockSolid);
 
         if (currentTarget.hit)
@@ -1010,6 +1038,16 @@ public class VoxelWorld : MonoBehaviour
     public bool IsWorldBlockSolid(Vector3Int worldPos) => VoxelBlocks.IsSolid(GetWorldBlock(worldPos));
 
     public bool IsWorldBlockWater(Vector3Int worldPos) => VoxelBlocks.IsWater(GetWorldBlock(worldPos));
+
+    public int GetBlockLightAt(Vector3Int worldPos)
+    {
+        Vector3Int chunkCoord = WorldToChunkCoord(worldPos);
+        if (!chunks.TryGetValue(chunkCoord, out VoxelChunk chunk) || !chunk.IsTerrainReady)
+            return 0;
+
+        Vector3Int local = WorldToLocalCoord(worldPos, chunkCoord);
+        return chunk.GetPaddedLight(local.x + 1, local.y + 1, local.z + 1) & 0xF;
+    }
 
     public void SetWorldBlock(Vector3Int worldPos, byte blockID)
     {
@@ -1349,7 +1387,7 @@ public class VoxelWorld : MonoBehaviour
             $"World: {worldName}  |  Seed: {worldSeed}\n" +
             $"XYZ: {pos.x:F2}, {pos.y:F2}, {pos.z:F2}  |  Chunk: ({chunkCoord.x}, {chunkCoord.y}, {chunkCoord.z})\n" +
             $"Biome: {biome}  |  Light (Sky/Block): {skyLight}/{blockLight}\n" +
-            $"Chunks: {chunks.Count} ({visibleCount} visible)  |  Async: {pendingChunks.Count}  |  Queue: {loadQueue.Count}  |  Sim: {simQueue.Count}";
+            $"Chunks: {chunks.Count} ({visibleCount} visible)  |  Async: {pendingChunks.Count}  |  Sim: {simQueue.Count}  |  Mobs: {(mobSystem != null ? mobSystem.ActiveMobCount : 0)}";
 
         Rect rect = new Rect(12f, 12f, 460f, 94f);
         GUI.DrawTexture(rect, debugBgTex);

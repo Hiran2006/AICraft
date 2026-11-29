@@ -270,12 +270,12 @@ public static class VoxelTextureBuilder
 
         Color headCol;
         Color headHi;
-        if (itemID == VoxelBlocks.WoodPickaxe || itemID == VoxelBlocks.WoodAxe || itemID == VoxelBlocks.WoodShovel)
+        if (itemID == VoxelBlocks.WoodPickaxe || itemID == VoxelBlocks.WoodAxe || itemID == VoxelBlocks.WoodShovel || itemID == VoxelBlocks.WoodSword)
         {
             headCol = new Color(0.66f, 0.46f, 0.24f, 1f);
             headHi = new Color(0.80f, 0.58f, 0.32f, 1f);
         }
-        else if (itemID == VoxelBlocks.StonePickaxe || itemID == VoxelBlocks.StoneAxe || itemID == VoxelBlocks.StoneShovel)
+        else if (itemID == VoxelBlocks.StonePickaxe || itemID == VoxelBlocks.StoneAxe || itemID == VoxelBlocks.StoneShovel || itemID == VoxelBlocks.StoneSword)
         {
             headCol = new Color(0.55f, 0.56f, 0.58f, 1f);
             headHi = new Color(0.74f, 0.75f, 0.78f, 1f);
@@ -284,6 +284,24 @@ public static class VoxelTextureBuilder
         {
             headCol = new Color(0.82f, 0.85f, 0.89f, 1f);
             headHi = new Color(0.97f, 0.98f, 1.00f, 1f);
+        }
+
+        if (itemID == VoxelBlocks.WoodSword || itemID == VoxelBlocks.StoneSword || itemID == VoxelBlocks.IronSword)
+        {
+            for (int k = 2; k <= 4; k++) px[k + k * size] = handle;
+            px[3 + 6 * size] = handleShade;
+            px[4 + 5 * size] = handleShade;
+            px[5 + 4 * size] = handleShade;
+            px[6 + 3 * size] = handleShade;
+            for (int k = 6; k <= 13; k++)
+            {
+                px[k + k * size] = headHi;
+                if (k < 13) px[(k + 1) + k * size] = headCol;
+                if (k < 13) px[k + (k + 1) * size] = headCol;
+            }
+            tex.SetPixels(px);
+            tex.Apply();
+            return tex;
         }
 
         // Diagonal wooden handle

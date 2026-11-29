@@ -39,10 +39,35 @@ public static class VoxelBlocks
     public const byte StoneShovel = 28;
     public const byte IronShovel = 29;
     public const byte Apple = 30;
+    public const byte WoodSword = 31;
+    public const byte StoneSword = 32;
+    public const byte IronSword = 33;
 
     public static bool IsPlaceableBlock(byte id) => id > 0 && id < 20;
-    public static bool IsTool(byte id) => id >= WoodPickaxe && id <= IronShovel;
+    public static bool IsTool(byte id) => (id >= WoodPickaxe && id <= IronShovel) || (id >= WoodSword && id <= IronSword);
     public static bool IsEdible(byte id) => id == Apple;
+
+    public static int GetAttackDamage(byte heldID)
+    {
+        switch (heldID)
+        {
+            case WoodSword: return 5;
+            case StoneSword: return 7;
+            case IronSword: return 9;
+            case WoodPickaxe:
+            case StonePickaxe:
+            case IronPickaxe:
+            case WoodAxe:
+            case StoneAxe:
+            case IronAxe:
+            case WoodShovel:
+            case StoneShovel:
+            case IronShovel:
+                return 3;
+            default:
+                return 2;
+        }
+    }
     public static bool IsTransparent(byte id) => id == Water || id == Glass;
     public static bool IsOpaque(byte id) => id != Air && !IsTransparent(id);
     public static bool IsSolid(byte id) => id != Air && id != Water;
