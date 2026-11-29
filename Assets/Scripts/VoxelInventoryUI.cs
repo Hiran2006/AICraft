@@ -53,6 +53,7 @@ public class VoxelInventoryUI : MonoBehaviour
 
     private readonly Dictionary<byte, BlockMeta> catalog = new Dictionary<byte, BlockMeta>();
     private CraftingRecipe[] recipes;
+    private Vector2 recipeScroll;
 
     private Texture2D backdropTex;
     private Texture2D panelTex;
@@ -86,6 +87,17 @@ public class VoxelInventoryUI : MonoBehaviour
         RegisterBlock(VoxelBlocks.Snow, "Snow", blockTextures, 16);
         RegisterBlock(VoxelBlocks.Cactus, "Cactus", blockTextures, 17);
 
+        RegisterCustomItem(VoxelBlocks.IronIngot, "Iron Ingot");
+        RegisterCustomItem(VoxelBlocks.WoodPickaxe, "Wood Pickaxe");
+        RegisterCustomItem(VoxelBlocks.StonePickaxe, "Stone Pickaxe");
+        RegisterCustomItem(VoxelBlocks.IronPickaxe, "Iron Pickaxe");
+        RegisterCustomItem(VoxelBlocks.WoodAxe, "Wood Axe");
+        RegisterCustomItem(VoxelBlocks.StoneAxe, "Stone Axe");
+        RegisterCustomItem(VoxelBlocks.IronAxe, "Iron Axe");
+        RegisterCustomItem(VoxelBlocks.WoodShovel, "Wood Shovel");
+        RegisterCustomItem(VoxelBlocks.StoneShovel, "Stone Shovel");
+        RegisterCustomItem(VoxelBlocks.IronShovel, "Iron Shovel");
+
         recipes = new[]
         {
             new CraftingRecipe
@@ -94,6 +106,116 @@ public class VoxelInventoryUI : MonoBehaviour
                 outputCount = 4,
                 label = "1 Log -> 4 Planks",
                 ingredients = new[] { new RecipeIngredient { blockID = VoxelBlocks.OakLog, count = 1 } }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.IronIngot,
+                outputCount = 2,
+                label = "1 Iron Ore + 1 Coal -> 2 Ingots",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.IronOre, count = 1 },
+                    new RecipeIngredient { blockID = VoxelBlocks.CoalOre, count = 1 }
+                }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.WoodPickaxe,
+                outputCount = 1,
+                label = "2 Planks + 1 Log -> Wood Pick",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.OakPlanks, count = 2 },
+                    new RecipeIngredient { blockID = VoxelBlocks.OakLog, count = 1 }
+                }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.StonePickaxe,
+                outputCount = 1,
+                label = "2 Stone + 1 Log -> Stone Pick",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.Stone, count = 2 },
+                    new RecipeIngredient { blockID = VoxelBlocks.OakLog, count = 1 }
+                }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.IronPickaxe,
+                outputCount = 1,
+                label = "2 Ingots + 1 Log -> Iron Pick",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.IronIngot, count = 2 },
+                    new RecipeIngredient { blockID = VoxelBlocks.OakLog, count = 1 }
+                }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.WoodAxe,
+                outputCount = 1,
+                label = "1 Plank + 1 Log -> Wood Axe",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.OakPlanks, count = 1 },
+                    new RecipeIngredient { blockID = VoxelBlocks.OakLog, count = 1 }
+                }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.StoneAxe,
+                outputCount = 1,
+                label = "1 Stone + 1 Log -> Stone Axe",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.Stone, count = 1 },
+                    new RecipeIngredient { blockID = VoxelBlocks.OakLog, count = 1 }
+                }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.IronAxe,
+                outputCount = 1,
+                label = "1 Ingot + 1 Log -> Iron Axe",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.IronIngot, count = 1 },
+                    new RecipeIngredient { blockID = VoxelBlocks.OakLog, count = 1 }
+                }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.WoodShovel,
+                outputCount = 1,
+                label = "1 Plank + 2 Log -> Wood Shovel",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.OakPlanks, count = 1 },
+                    new RecipeIngredient { blockID = VoxelBlocks.OakLog, count = 2 }
+                }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.StoneShovel,
+                outputCount = 1,
+                label = "1 Stone + 2 Log -> Stone Shovel",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.Stone, count = 1 },
+                    new RecipeIngredient { blockID = VoxelBlocks.OakLog, count = 2 }
+                }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.IronShovel,
+                outputCount = 1,
+                label = "1 Ingot + 2 Log -> Iron Shovel",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.IronIngot, count = 1 },
+                    new RecipeIngredient { blockID = VoxelBlocks.OakLog, count = 2 }
+                }
             },
             new CraftingRecipe
             {
@@ -179,6 +301,7 @@ public class VoxelInventoryUI : MonoBehaviour
         slots[13] = new ItemStack { blockID = VoxelBlocks.Sandstone, count = 8 };
         slots[14] = new ItemStack { blockID = VoxelBlocks.Snow, count = 16 };
         slots[15] = new ItemStack { blockID = VoxelBlocks.Cactus, count = 4 };
+        slots[16] = new ItemStack { blockID = VoxelBlocks.WoodPickaxe, count = 1 };
     }
 
     void Update()
@@ -224,19 +347,22 @@ public class VoxelInventoryUI : MonoBehaviour
     public Texture2D GetBlockIcon(byte blockID)
         => catalog.TryGetValue(blockID, out BlockMeta meta) ? meta.icon : null;
 
+    static int MaxStackFor(byte id) => VoxelBlocks.IsTool(id) ? 1 : MaxStack;
+
     public bool AddItem(byte blockID, int amount)
     {
         if (blockID == VoxelBlocks.Air || amount <= 0 || !catalog.ContainsKey(blockID))
             return false;
 
+        int maxForID = MaxStackFor(blockID);
         int remaining = amount;
 
         // First top up existing stacks
         for (int i = 0; i < TotalSlots && remaining > 0; i++)
         {
-            if (slots[i].blockID == blockID && slots[i].count < MaxStack)
+            if (slots[i].blockID == blockID && slots[i].count < maxForID)
             {
-                int add = Mathf.Min(remaining, MaxStack - slots[i].count);
+                int add = Mathf.Min(remaining, maxForID - slots[i].count);
                 slots[i].count += add;
                 remaining -= add;
             }
@@ -247,7 +373,7 @@ public class VoxelInventoryUI : MonoBehaviour
         {
             if (slots[i].IsEmpty)
             {
-                int add = Mathf.Min(remaining, MaxStack);
+                int add = Mathf.Min(remaining, maxForID);
                 slots[i] = new ItemStack { blockID = blockID, count = add };
                 remaining -= add;
             }
@@ -349,32 +475,33 @@ public class VoxelInventoryUI : MonoBehaviour
             e.Use();
         }
 
-        // Quick-Craft Recipe Panel (top-right)
+        // Quick-Craft Recipe Panel (top-right, scrollable)
         float recX = px + 266f;
         float recY = py + 52f;
-        GUI.Label(new Rect(recX, recY - 20f, 240f, 18f), "Quick Recipes", labelStyle);
+        float recW = panelW - 282f;
+        float recH = 140f;
+        GUI.Label(new Rect(recX, recY - 20f, 240f, 18f), "Quick Recipes (Scroll)", labelStyle);
+        Rect viewRect = new Rect(recX, recY, recW, recH);
+        Rect contentRect = new Rect(0f, 0f, recW - 18f, recipes.Length * 30f);
+        recipeScroll = GUI.BeginScrollView(viewRect, recipeScroll, contentRect);
         for (int r = 0; r < recipes.Length; r++)
         {
-            float rowY = recY + r * 30f;
+            float rowY = r * 30f;
             CraftingRecipe rec = recipes[r];
             bool canCraft = CreativeInfiniteMode || HasIngredients(rec);
 
             Texture2D outIcon = GetBlockIcon(rec.outputID);
             if (outIcon != null)
-                GUI.DrawTexture(new Rect(recX, rowY + 2f, 22f, 22f), outIcon);
+                GUI.DrawTexture(new Rect(2f, rowY + 3f, 22f, 22f), outIcon);
 
-            GUI.Label(new Rect(recX + 28f, rowY + 3f, 270f, 22f), $"{GetBlockName(rec.outputID)} ({rec.label})", labelStyle);
+            GUI.Label(new Rect(28f, rowY + 3f, contentRect.width - 104f, 22f), rec.label, labelStyle);
 
-            Rect craftBtn = new Rect(px + panelW - 96f, rowY + 1f, 76f, 24f);
+            Rect craftBtn = new Rect(contentRect.width - 72f, rowY + 1f, 68f, 24f);
             GUI.DrawTexture(craftBtn, canCraft ? buttonTex : buttonDisabledTex);
-            if (craftBtn.Contains(mousePos) && e.type == EventType.MouseDown && e.button == 0)
-            {
-                if (canCraft)
-                    QuickCraft(rec);
-                e.Use();
-            }
-            GUI.Label(craftBtn, "Craft", countStyleCenterFallback());
+            if (GUI.Button(craftBtn, "Craft", countStyleCenterFallback()) && canCraft)
+                QuickCraft(rec);
         }
+        GUI.EndScrollView();
 
         // 3x9 Backpack (slots 9..35)
         float invX = px + (panelW - (9f * slotSize + 8f * gap)) * 0.5f;
@@ -458,7 +585,8 @@ public class VoxelInventoryUI : MonoBehaviour
 
         if (slot.blockID == cursorStack.blockID)
         {
-            int space = MaxStack - slot.count;
+            int maxForID = MaxStackFor(slot.blockID);
+            int space = maxForID - slot.count;
             int transfer = Mathf.Min(space, cursorStack.count);
             slot.count += transfer;
             cursorStack.count -= transfer;
@@ -491,7 +619,7 @@ public class VoxelInventoryUI : MonoBehaviour
             return;
         }
 
-        if (slot.blockID == cursorStack.blockID && slot.count < MaxStack)
+        if (slot.blockID == cursorStack.blockID && slot.count < MaxStackFor(slot.blockID))
         {
             slot.count++;
             cursorStack.count--;
@@ -630,6 +758,11 @@ public class VoxelInventoryUI : MonoBehaviour
     void RegisterBlock(byte id, string blockName, Texture2DArray array, int slice)
     {
         catalog[id] = new BlockMeta { name = blockName, icon = ExtractSliceIcon(array, slice) };
+    }
+
+    void RegisterCustomItem(byte id, string itemName)
+    {
+        catalog[id] = new BlockMeta { name = itemName, icon = VoxelTextureBuilder.BuildItemIcon(id) };
     }
 
     static Texture2D ExtractSliceIcon(Texture2DArray array, int slice)

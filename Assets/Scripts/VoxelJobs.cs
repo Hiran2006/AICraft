@@ -24,11 +24,45 @@ public static class VoxelBlocks
     public const byte Snow = 15;
     public const byte Cactus = 16;
 
+    // Non-placeable crafting items & tools
+    public const byte IronIngot = 20;
+    public const byte WoodPickaxe = 21;
+    public const byte StonePickaxe = 22;
+    public const byte IronPickaxe = 23;
+    public const byte WoodAxe = 24;
+    public const byte StoneAxe = 25;
+    public const byte IronAxe = 26;
+    public const byte WoodShovel = 27;
+    public const byte StoneShovel = 28;
+    public const byte IronShovel = 29;
+
+    public static bool IsPlaceableBlock(byte id) => id > 0 && id < 20;
+    public static bool IsTool(byte id) => id >= WoodPickaxe && id <= IronShovel;
     public static bool IsTransparent(byte id) => id == Water || id == Glass;
     public static bool IsOpaque(byte id) => id != Air && !IsTransparent(id);
     public static bool IsSolid(byte id) => id != Air && id != Water;
     public static bool IsWater(byte id) => id == Water;
     public static byte GetEmission(byte id) => (id == Glowstone) ? (byte)15 : (byte)0;
+
+    public static float GetMiningSpeedMultiplier(byte heldID, byte targetBlockID)
+    {
+        if (!IsTool(heldID)) return 1f;
+
+        bool isPickTarget = targetBlockID == Stone || targetBlockID == StoneBricks || targetBlockID == Sandstone
+                         || targetBlockID == CoalOre || targetBlockID == IronOre || targetBlockID == Glowstone
+                         || targetBlockID == Glass;
+        bool isAxeTarget = targetBlockID == OakLog || targetBlockID == OakPlanks || targetBlockID == Cactus || targetBlockID == OakLeaves;
+        bool isShovelTarget = targetBlockID == Dirt || targetBlockID == Grass || targetBlockID == Sand || targetBlockID == Snow;
+
+        if ((heldID == WoodPickaxe && isPickTarget) || (heldID == WoodAxe && isAxeTarget) || (heldID == WoodShovel && isShovelTarget))
+            return 2.2f;
+        if ((heldID == StonePickaxe && isPickTarget) || (heldID == StoneAxe && isAxeTarget) || (heldID == StoneShovel && isShovelTarget))
+            return 3.6f;
+        if ((heldID == IronPickaxe && isPickTarget) || (heldID == IronAxe && isAxeTarget) || (heldID == IronShovel && isShovelTarget))
+            return 5.5f;
+
+        return 1f;
+    }
 
     public static float GetBreakDuration(byte id)
     {

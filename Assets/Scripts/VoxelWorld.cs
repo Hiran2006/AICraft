@@ -711,7 +711,8 @@ public class VoxelWorld : MonoBehaviour
                 {
                     bool creative = inventoryUI != null && inventoryUI.CreativeInfiniteMode;
                     float duration = creative ? 0.08f : VoxelBlocks.GetBreakDuration(targetID);
-                    miningProgress += Time.deltaTime / Mathf.Max(0.05f, duration);
+                    float speedMult = creative ? 1f : VoxelBlocks.GetMiningSpeedMultiplier(hotbarUI.SelectedBlockID, targetID);
+                    miningProgress += (Time.deltaTime * speedMult) / Mathf.Max(0.05f, duration);
 
                     mineHitTimer -= Time.deltaTime;
                     if (mineHitTimer <= 0f)
@@ -739,7 +740,7 @@ public class VoxelWorld : MonoBehaviour
                 miningProgress = 0f;
             }
 
-            if (Input.GetMouseButtonDown(1) && hotbarUI.SelectedBlockID != 0)
+            if (Input.GetMouseButtonDown(1) && VoxelBlocks.IsPlaceableBlock(hotbarUI.SelectedBlockID))
             {
                 Vector3Int placePos = currentTarget.blockPos + currentTarget.faceNormal;
                 byte blockToPlace = hotbarUI.SelectedBlockID;

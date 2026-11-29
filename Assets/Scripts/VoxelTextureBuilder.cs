@@ -158,4 +158,99 @@ public static class VoxelTextureBuilder
 
         return texArray;
     }
+
+    // Generates crisp 16x16 pixel-art item & tool icons with transparent backgrounds
+    public static Texture2D BuildItemIcon(byte itemID)
+    {
+        const int size = 16;
+        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+        {
+            filterMode = FilterMode.Point,
+            wrapMode = TextureWrapMode.Clamp
+        };
+
+        Color[] px = new Color[size * size];
+        Color clear = new Color(0f, 0f, 0f, 0f);
+        for (int i = 0; i < px.Length; i++) px[i] = clear;
+
+        if (itemID == VoxelBlocks.IronIngot)
+        {
+            Color body = new Color(0.78f, 0.80f, 0.84f, 1f);
+            Color hi = new Color(0.95f, 0.96f, 0.98f, 1f);
+            Color sh = new Color(0.45f, 0.48f, 0.52f, 1f);
+            for (int y = 4; y <= 11; y++)
+            {
+                for (int x = 2 + (y - 4) / 3; x <= 13 - (y - 4) / 3; x++)
+                {
+                    if (y == 4 || x == 2 + (y - 4) / 3) px[x + y * size] = sh;
+                    else if (y >= 9) px[x + y * size] = hi;
+                    else px[x + y * size] = body;
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply();
+            return tex;
+        }
+
+        Color handle = new Color(0.48f, 0.30f, 0.14f, 1f);
+        Color handleShade = new Color(0.35f, 0.21f, 0.09f, 1f);
+
+        Color headCol;
+        Color headHi;
+        if (itemID == VoxelBlocks.WoodPickaxe || itemID == VoxelBlocks.WoodAxe || itemID == VoxelBlocks.WoodShovel)
+        {
+            headCol = new Color(0.66f, 0.46f, 0.24f, 1f);
+            headHi = new Color(0.80f, 0.58f, 0.32f, 1f);
+        }
+        else if (itemID == VoxelBlocks.StonePickaxe || itemID == VoxelBlocks.StoneAxe || itemID == VoxelBlocks.StoneShovel)
+        {
+            headCol = new Color(0.55f, 0.56f, 0.58f, 1f);
+            headHi = new Color(0.74f, 0.75f, 0.78f, 1f);
+        }
+        else
+        {
+            headCol = new Color(0.82f, 0.85f, 0.89f, 1f);
+            headHi = new Color(0.97f, 0.98f, 1.00f, 1f);
+        }
+
+        // Diagonal wooden handle
+        for (int k = 2; k <= 12; k++)
+        {
+            px[k + k * size] = handle;
+            if (k + 1 < size) px[(k + 1) + k * size] = handleShade;
+        }
+
+        if (itemID == VoxelBlocks.WoodPickaxe || itemID == VoxelBlocks.StonePickaxe || itemID == VoxelBlocks.IronPickaxe)
+        {
+            for (int x = 5; x <= 13; x++)
+            {
+                px[x + 13 * size] = headHi;
+                px[x + 12 * size] = headCol;
+            }
+            px[13 + 11 * size] = headCol;
+            px[13 + 10 * size] = headCol;
+            px[12 + 11 * size] = headHi;
+            px[13 + 9 * size] = headCol;
+            px[13 + 8 * size] = headCol;
+            px[4 + 12 * size] = headCol;
+        }
+        else if (itemID == VoxelBlocks.WoodAxe || itemID == VoxelBlocks.StoneAxe || itemID == VoxelBlocks.IronAxe)
+        {
+            for (int y = 9; y <= 14; y++)
+                for (int x = 8; x <= 13; x++)
+                    if (x + y >= 19 && x - y <= 2)
+                        px[x + y * size] = (y >= 13 || x == 8) ? headHi : headCol;
+        }
+        else if (itemID == VoxelBlocks.WoodShovel || itemID == VoxelBlocks.StoneShovel || itemID == VoxelBlocks.IronShovel)
+        {
+            for (int y = 10; y <= 14; y++)
+                for (int x = 10; x <= 14; x++)
+                    if (x + y >= 21 && x + y <= 27)
+                        px[x + y * size] = (x == 14 || y == 14) ? headHi : headCol;
+        }
+
+        tex.SetPixels(px);
+        tex.Apply();
+        return tex;
+    }
 }
