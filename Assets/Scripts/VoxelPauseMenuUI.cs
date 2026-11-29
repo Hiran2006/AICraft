@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 public class VoxelPauseMenuUI : MonoBehaviour
 {
@@ -70,7 +71,7 @@ public class VoxelPauseMenuUI : MonoBehaviour
         GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), backdropTex);
 
         const float w = 440f;
-        const float h = 476f;
+        const float h = 516f;
         float x = (Screen.width - w) * 0.5f;
         float y = (Screen.height - h) * 0.5f;
         GUI.DrawTexture(new Rect(x, y, w, h), panelTex);
@@ -162,6 +163,16 @@ public class VoxelPauseMenuUI : MonoBehaviour
             {
                 resetConfirmTimer = 3f;
             }
+        }
+        cy += 42f;
+
+        if (DrawStyledButton(new Rect(x + 28f, cy, w - 56f, 32f), "Save & Main Menu", buttonTex))
+        {
+            world.SaveWorldNow();
+            IsPaused = false;
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+            SceneManager.LoadScene(VoxelGameSession.MainMenuSceneName);
         }
     }
 

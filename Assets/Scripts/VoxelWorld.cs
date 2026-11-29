@@ -355,6 +355,14 @@ public class VoxelWorld : MonoBehaviour
         heartEmptyTex = MakeSolidTex(new Color(0.16f, 0.16f, 0.18f, 0.85f));
         debugBgTex = MakeSolidTex(new Color(0.05f, 0.06f, 0.09f, 0.72f));
 
+        if (VoxelGameSession.ConsumeSelection(out string selWorld, out int selSeed, out bool selCreative))
+        {
+            worldName = selWorld;
+            worldSeed = selSeed;
+            if (inventoryUI != null && selCreative)
+                inventoryUI.SetCreativeInfiniteMode(true);
+        }
+
         if (VoxelSaveSystem.LoadWorldMeta(worldName, out int savedSeed, out bool creativeDefault))
         {
             worldSeed = savedSeed;
@@ -363,7 +371,7 @@ public class VoxelWorld : MonoBehaviour
         }
         else
         {
-            VoxelSaveSystem.SaveWorldMeta(worldName, worldSeed, false);
+            VoxelSaveSystem.SaveWorldMeta(worldName, worldSeed, inventoryUI != null && inventoryUI.CreativeInfiniteMode);
         }
 
         if (inventoryUI == null)
