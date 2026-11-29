@@ -11,7 +11,8 @@ public class VoxelAudio : MonoBehaviour
         Wood,
         Glass,
         Water,
-        Hurt
+        Hurt,
+        Pickup
     }
 
     private AudioSource source;
@@ -31,7 +32,10 @@ public class VoxelAudio : MonoBehaviour
         clips[SoundCategory.Glass] = BuildGlassClip("VoxGlass", 0.16f, 0.30f);
         clips[SoundCategory.Water] = BuildWaterClip("VoxWater", 0.22f, 0.34f);
         clips[SoundCategory.Hurt] = BuildThudNoiseClip("VoxHurt", 0.14f, 110f, 0.50f);
+        clips[SoundCategory.Pickup] = BuildPickupClip("VoxPickup", 0.08f, 0.28f);
     }
+
+    public void PlayPickupPop() => PlayCategory(SoundCategory.Pickup, 0.36f, 0.94f, 1.15f);
 
     public void PlayDamageHurt() => PlayCategory(SoundCategory.Hurt, 0.62f, 0.92f, 1.06f);
 
@@ -213,6 +217,25 @@ public class VoxelAudio : MonoBehaviour
             lp = Mathf.Lerp(lp, white, 0.22f);
             float bubble = Mathf.Sin(2f * Mathf.PI * (320f + 540f * t) * sec) * 0.25f;
             data[i] = (lp * 0.8f + bubble) * env * amp;
+        }
+
+        return CreateClip(clipName, samples, sampleRate, data);
+    }
+
+    AudioClip BuildPickupClip(string clipName, float duration, float amp)
+    {
+        const int sampleRate = 22050;
+        int samples = Mathf.Max(1, Mathf.RoundToInt(duration * sampleRate));
+        float[] data = new float[samples];
+        float phase = 0f;
+
+        for (int i = 0; i < samples; i++)
+        {
+            float t = (float)i / samples;
+            float env = Mathf.Sin(Mathf.PI * Mathf.Clamp01(t)) * Mathf.Exp(-t * 2.5f);
+            float freq = Mathf.Lerp(540f, 1180f, t);
+            phase += 2f * Mathf.PI * freq / sampleRate;
+            data[i] = Mathf.Sin(phase) * env * amp;
         }
 
         return CreateClip(clipName, samples, sampleRate, data);

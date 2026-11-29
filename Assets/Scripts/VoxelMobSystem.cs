@@ -49,6 +49,7 @@ public class VoxelMobSystem : MonoBehaviour
     private VoxelDayNightCycle dayNight;
     private VoxelInventoryUI inventoryUI;
     private VoxelAudio voxelAudio;
+    private VoxelPickupSystem pickupSystem;
 
     private Material normalMat;
     private Material hurtMat;
@@ -65,6 +66,7 @@ public class VoxelMobSystem : MonoBehaviour
         VoxelDayNightCycle cycle,
         VoxelInventoryUI inventory,
         VoxelAudio audio,
+        VoxelPickupSystem pickups,
         Func<Vector3Int, bool> solidFn,
         Func<Vector3Int, bool> waterFn,
         Func<Vector3Int, byte> blockFn,
@@ -75,6 +77,7 @@ public class VoxelMobSystem : MonoBehaviour
         dayNight = cycle;
         inventoryUI = inventory;
         voxelAudio = audio;
+        pickupSystem = pickups;
         isSolid = solidFn;
         isWater = waterFn;
         getBlock = blockFn;
@@ -146,7 +149,20 @@ public class VoxelMobSystem : MonoBehaviour
 
     void KillMob(MobEntity mob)
     {
-        if (inventoryUI != null)
+        Vector3 dropCenter = mob.position + Vector3.up * (mob.height * 0.5f);
+        if (pickupSystem != null)
+        {
+            if (mob.type == MobType.Sheep)
+            {
+                pickupSystem.SpawnDrop(dropCenter, VoxelBlocks.Apple, 1);
+                pickupSystem.SpawnDrop(dropCenter, VoxelBlocks.Snow, 1);
+            }
+            else
+            {
+                pickupSystem.SpawnDrop(dropCenter, rng.NextDouble() < 0.35 ? VoxelBlocks.IronIngot : VoxelBlocks.CoalOre, 1);
+            }
+        }
+        else if (inventoryUI != null)
         {
             if (mob.type == MobType.Sheep)
             {

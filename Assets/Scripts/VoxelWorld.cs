@@ -282,6 +282,7 @@ public class VoxelWorld : MonoBehaviour
     public VoxelAudio voxelAudio;
     public VoxelPauseMenuUI pauseMenuUI;
     public VoxelViewmodelHand viewmodelHand;
+    public VoxelPickupSystem pickupSystem;
     public VoxelMobSystem mobSystem;
     public string worldName = "DefaultWorld";
     public int worldSeed = 42;
@@ -422,6 +423,17 @@ public class VoxelWorld : MonoBehaviour
         if (viewmodelHand != null && playerCamera != null)
             viewmodelHand.Initialize(playerCamera.transform, playerPhysics, hotbarUI, inventoryUI, chunkMaterial, transparentMaterial);
 
+        if (pickupSystem == null)
+            pickupSystem = gameObject.AddComponent<VoxelPickupSystem>();
+        pickupSystem.Initialize(
+            playerPhysics != null ? playerPhysics.transform : null,
+            inventoryUI,
+            voxelAudio,
+            IsWorldBlockSolid,
+            IsWorldBlockWater,
+            chunkMaterial,
+            transparentMaterial);
+
         if (mobSystem == null)
             mobSystem = gameObject.AddComponent<VoxelMobSystem>();
         mobSystem.Initialize(
@@ -430,6 +442,7 @@ public class VoxelWorld : MonoBehaviour
             dayNightCycle,
             inventoryUI,
             voxelAudio,
+            pickupSystem,
             IsWorldBlockSolid,
             IsWorldBlockWater,
             GetWorldBlock,
@@ -575,6 +588,8 @@ public class VoxelWorld : MonoBehaviour
             hotbarUI.SetSelectedIndex(0);
         if (mobSystem != null)
             mobSystem.ClearAllMobs();
+        if (pickupSystem != null)
+            pickupSystem.ClearAllPickups();
 
         lastPlayerChunk = new Vector3Int(int.MaxValue, int.MaxValue, int.MaxValue);
         Vector3Int startChunk = WorldToChunkCoord(Vector3Int.FloorToInt(playerPhysics != null ? playerPhysics.transform.position : Vector3.zero));
@@ -848,9 +863,19 @@ public class VoxelWorld : MonoBehaviour
                     if (miningProgress >= 1f)
                     {
                         SetWorldBlock(currentTarget.blockPos, VoxelBlocks.Air);
+                        Vector3 dropCenter = (Vector3)currentTarget.blockPos + Vector3.one * 0.5f;
                         if (inventoryUI != null)
                         {
-                            inventoryUI.OnContainerBroken(currentTarget.blockPos);
+                            inventoryUI.OnContainerBroken(currentTarget.blockPos, pickupSystem != null ? pickupSystem.SpawnDrop : null);
+                        }
+                        if (pickupSystem != null)
+                        {
+                            pickupSystem.SpawnDrop(dropCenter, targetID, 1);
+                            if (targetID == VoxelBlocks.OakLeaves && UnityEngine.Random.value < 0.15f)
+                                pickupSystem.SpawnDrop(dropCenter, VoxelBlocks.Apple, 1);
+                        }
+                        else if (inventoryUI != null)
+                        {
                             inventoryUI.AddItem(targetID, 1);
                             if (targetID == VoxelBlocks.OakLeaves && UnityEngine.Random.value < 0.15f)
                                 inventoryUI.AddItem(VoxelBlocks.Apple, 1);

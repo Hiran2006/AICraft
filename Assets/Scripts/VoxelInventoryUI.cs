@@ -413,20 +413,39 @@ public class VoxelInventoryUI : MonoBehaviour
         SetOpen(true);
     }
 
-    public void OnContainerBroken(Vector3Int pos)
+    public void OnContainerBroken(Vector3Int pos, Action<Vector3, byte, int> dropCallback = null)
     {
+        Vector3 dropPos = (Vector3)pos + Vector3.one * 0.5f;
         if (chests.TryGetValue(pos, out ItemStack[] chestSlots))
         {
             for (int i = 0; i < chestSlots.Length; i++)
-                if (!chestSlots[i].IsEmpty) AddItem(chestSlots[i].blockID, chestSlots[i].count);
+            {
+                if (!chestSlots[i].IsEmpty)
+                {
+                    if (dropCallback != null) dropCallback(dropPos, chestSlots[i].blockID, chestSlots[i].count);
+                    else AddItem(chestSlots[i].blockID, chestSlots[i].count);
+                }
+            }
             chests.Remove(pos);
         }
 
         if (furnaces.TryGetValue(pos, out FurnaceState f))
         {
-            if (!f.input.IsEmpty) AddItem(f.input.blockID, f.input.count);
-            if (!f.fuel.IsEmpty) AddItem(f.fuel.blockID, f.fuel.count);
-            if (!f.output.IsEmpty) AddItem(f.output.blockID, f.output.count);
+            if (!f.input.IsEmpty)
+            {
+                if (dropCallback != null) dropCallback(dropPos, f.input.blockID, f.input.count);
+                else AddItem(f.input.blockID, f.input.count);
+            }
+            if (!f.fuel.IsEmpty)
+            {
+                if (dropCallback != null) dropCallback(dropPos, f.fuel.blockID, f.fuel.count);
+                else AddItem(f.fuel.blockID, f.fuel.count);
+            }
+            if (!f.output.IsEmpty)
+            {
+                if (dropCallback != null) dropCallback(dropPos, f.output.blockID, f.output.count);
+                else AddItem(f.output.blockID, f.output.count);
+            }
             furnaces.Remove(pos);
         }
 
@@ -572,9 +591,12 @@ public class VoxelInventoryUI : MonoBehaviour
     static int MaxStackFor(byte id) => VoxelBlocks.IsTool(id) ? 1 : MaxStack;
 
     public bool AddItem(byte blockID, int amount)
+        => AddItemReturnRemainder(blockID, amount) < amount;
+
+    public int AddItemReturnRemainder(byte blockID, int amount)
     {
         if (blockID == VoxelBlocks.Air || amount <= 0 || !catalog.ContainsKey(blockID))
-            return false;
+            return amount;
 
         int maxForID = MaxStackFor(blockID);
         int remaining = amount;
@@ -601,7 +623,7 @@ public class VoxelInventoryUI : MonoBehaviour
             }
         }
 
-        return remaining < amount;
+        return remaining;
     }
 
     public bool TryConsumeHotbarSlot(int hotbarIndex)
