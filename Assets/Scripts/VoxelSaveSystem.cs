@@ -268,4 +268,100 @@ public static class VoxelSaveSystem
         }
         return true;
     }
+
+    public static void SaveContainers(string worldName, VoxelInventoryUI inventory)
+    {
+        if (inventory == null) return;
+        string path = Path.Combine(GetWorldDir(worldName), "containers.dat");
+        var chests = inventory.GetChestsMap();
+        var furnaces = inventory.GetFurnacesMap();
+
+        using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+        using (var bw = new BinaryWriter(fs))
+        {
+            bw.Write(chests.Count);
+            foreach (var kvp in chests)
+            {
+                bw.Write(kvp.Key.x);
+                bw.Write(kvp.Key.y);
+                bw.Write(kvp.Key.z);
+                bw.Write(kvp.Value.Length);
+                for (int i = 0; i < kvp.Value.Length; i++)
+                {
+                    bw.Write(kvp.Value[i].blockID);
+                    bw.Write(kvp.Value[i].count);
+                }
+            }
+
+            bw.Write(furnaces.Count);
+            foreach (var kvp in furnaces)
+            {
+                bw.Write(kvp.Key.x);
+                bw.Write(kvp.Key.y);
+                bw.Write(kvp.Key.z);
+                WriteStack(bw, kvp.Value.input);
+                WriteStack(bw, kvp.Value.fuel);
+                WriteStack(bw, kvp.Value.output);
+                bw.Write(kvp.Value.burnRemaining);
+                bw.Write(kvp.Value.maxBurnDuration);
+                bw.Write(kvp.Value.cookProgress);
+            }
+        }
+    }
+
+    public static void LoadContainers(string worldName, VoxelInventoryUI inventory)
+    {
+        if (inventory == null) return;
+        inventory.ClearContainers();
+        string path = Path.Combine(GetWorldDir(worldName), "containers.dat");
+        if (!File.Exists(path)) return;
+
+        var chests = inventory.GetChestsMap();
+        var furnaces = inventory.GetFurnacesMap();
+
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read))
+        using (var br = new BinaryReader(fs))
+        {
+            int chestCount = br.ReadInt32();
+            for (int c = 0; c < chestCount; c++)
+            {
+                Vector3Int pos = new Vector3Int(br.ReadInt32(), br.ReadInt32(), br.ReadInt32());
+                int len = br.ReadInt32();
+                ItemStack[] arr = new ItemStack[VoxelInventoryUI.BackpackSize];
+                for (int i = 0; i < len; i++)
+                {
+                    byte id = br.ReadByte();
+                    int cnt = br.ReadInt32();
+                    if (i < arr.Length)
+                        arr[i] = new ItemStack { blockID = id, count = cnt };
+                }
+                chests[pos] = arr;
+            }
+
+            int furnaceCount = br.ReadInt32();
+            for (int i = 0; i < furnaceCount; i++)
+            {
+                Vector3Int pos = new Vector3Int(br.ReadInt32(), br.ReadInt32(), br.ReadInt32());
+                var f = new VoxelInventoryUI.FurnaceState
+                {
+                    input = ReadStack(br),
+                    fuel = ReadStack(br),
+                    output = ReadStack(br),
+                    burnRemaining = br.ReadSingle(),
+                    maxBurnDuration = br.ReadSingle(),
+                    cookProgress = br.ReadSingle()
+                };
+                furnaces[pos] = f;
+            }
+        }
+    }
+
+    static void WriteStack(BinaryWriter bw, ItemStack s)
+    {
+        bw.Write(s.blockID);
+        bw.Write(s.count);
+    }
+
+    static ItemStack ReadStack(BinaryReader br)
+        => new ItemStack { blockID = br.ReadByte(), count = br.ReadInt32() };
 }

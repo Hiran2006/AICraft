@@ -43,13 +43,36 @@ public class VoxelInventoryUI : MonoBehaviour
         public RecipeIngredient[] ingredients;
     }
 
+    public enum ContainerMode
+    {
+        None,
+        CraftingTable,
+        Furnace,
+        Chest
+    }
+
+    public class FurnaceState
+    {
+        public ItemStack input;
+        public ItemStack fuel;
+        public ItemStack output;
+        public float burnRemaining;
+        public float maxBurnDuration;
+        public float cookProgress;
+    }
+
     public bool IsOpen { get; private set; }
     public bool BlockedByPause { get; set; }
     public bool CreativeInfiniteMode { get; private set; }
+    public ContainerMode ActiveContainer { get; private set; }
 
     private readonly ItemStack[] slots = new ItemStack[TotalSlots];
-    private readonly ItemStack[] craftGrid = new ItemStack[4];
+    private readonly ItemStack[] craftGrid = new ItemStack[9]; // 0..3 used in 2x2, 0..8 used in 3x3 Crafting Table
     private ItemStack cursorStack;
+
+    private readonly Dictionary<Vector3Int, ItemStack[]> chests = new Dictionary<Vector3Int, ItemStack[]>();
+    private readonly Dictionary<Vector3Int, FurnaceState> furnaces = new Dictionary<Vector3Int, FurnaceState>();
+    private Vector3Int activeContainerPos;
 
     private readonly Dictionary<byte, BlockMeta> catalog = new Dictionary<byte, BlockMeta>();
     private CraftingRecipe[] recipes;
@@ -86,6 +109,9 @@ public class VoxelInventoryUI : MonoBehaviour
         RegisterBlock(VoxelBlocks.Sandstone, "Sandstone", blockTextures, 15);
         RegisterBlock(VoxelBlocks.Snow, "Snow", blockTextures, 16);
         RegisterBlock(VoxelBlocks.Cactus, "Cactus", blockTextures, 17);
+        RegisterBlock(VoxelBlocks.CraftingTable, "Crafting Table", blockTextures, 20);
+        RegisterBlock(VoxelBlocks.Furnace, "Furnace", blockTextures, 21);
+        RegisterBlock(VoxelBlocks.Chest, "Chest", blockTextures, 23);
 
         RegisterCustomItem(VoxelBlocks.IronIngot, "Iron Ingot");
         RegisterCustomItem(VoxelBlocks.WoodPickaxe, "Wood Pickaxe");
@@ -256,6 +282,35 @@ public class VoxelInventoryUI : MonoBehaviour
             },
             new CraftingRecipe
             {
+                outputID = VoxelBlocks.CraftingTable,
+                outputCount = 1,
+                label = "4 Planks -> Crafting Table",
+                ingredients = new[] { new RecipeIngredient { blockID = VoxelBlocks.OakPlanks, count = 4 } }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.Furnace,
+                outputCount = 1,
+                label = "3 Stone + 1 Coal -> Furnace",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.Stone, count = 3 },
+                    new RecipeIngredient { blockID = VoxelBlocks.CoalOre, count = 1 }
+                }
+            },
+            new CraftingRecipe
+            {
+                outputID = VoxelBlocks.Chest,
+                outputCount = 1,
+                label = "2 Planks + 2 Log -> Chest",
+                ingredients = new[]
+                {
+                    new RecipeIngredient { blockID = VoxelBlocks.OakPlanks, count = 2 },
+                    new RecipeIngredient { blockID = VoxelBlocks.OakLog, count = 2 }
+                }
+            },
+            new CraftingRecipe
+            {
                 outputID = VoxelBlocks.Grass,
                 outputCount = 1,
                 label = "1 Dirt + 1 Leaves -> 1 Grass",
@@ -304,14 +359,153 @@ public class VoxelInventoryUI : MonoBehaviour
         slots[15] = new ItemStack { blockID = VoxelBlocks.Cactus, count = 4 };
         slots[16] = new ItemStack { blockID = VoxelBlocks.WoodPickaxe, count = 1 };
         slots[17] = new ItemStack { blockID = VoxelBlocks.Apple, count = 4 };
+        slots[18] = new ItemStack { blockID = VoxelBlocks.CraftingTable, count = 1 };
+        slots[19] = new ItemStack { blockID = VoxelBlocks.Furnace, count = 1 };
+        slots[20] = new ItemStack { blockID = VoxelBlocks.Chest, count = 1 };
     }
+
+    public void OpenCraftingTable()
+    {
+        ActiveContainer = ContainerMode.CraftingTable;
+        SetOpen(true);
+    }
+
+    public void OpenChest(Vector3Int pos)
+    {
+        if (!chests.ContainsKey(pos))
+            chests[pos] = new ItemStack[BackpackSize];
+        activeContainerPos = pos;
+        ActiveContainer = ContainerMode.Chest;
+        SetOpen(true);
+    }
+
+    public void OpenFurnace(Vector3Int pos)
+    {
+        if (!furnaces.ContainsKey(pos))
+            furnaces[pos] = new FurnaceState();
+        activeContainerPos = pos;
+        ActiveContainer = ContainerMode.Furnace;
+        SetOpen(true);
+    }
+
+    public void OnContainerBroken(Vector3Int pos)
+    {
+        if (chests.TryGetValue(pos, out ItemStack[] chestSlots))
+        {
+            for (int i = 0; i < chestSlots.Length; i++)
+                if (!chestSlots[i].IsEmpty) AddItem(chestSlots[i].blockID, chestSlots[i].count);
+            chests.Remove(pos);
+        }
+
+        if (furnaces.TryGetValue(pos, out FurnaceState f))
+        {
+            if (!f.input.IsEmpty) AddItem(f.input.blockID, f.input.count);
+            if (!f.fuel.IsEmpty) AddItem(f.fuel.blockID, f.fuel.count);
+            if (!f.output.IsEmpty) AddItem(f.output.blockID, f.output.count);
+            furnaces.Remove(pos);
+        }
+
+        if (IsOpen && activeContainerPos == pos)
+            SetOpen(false);
+    }
+
+    public void ClearContainers()
+    {
+        chests.Clear();
+        furnaces.Clear();
+        ActiveContainer = ContainerMode.None;
+    }
+
+    public Dictionary<Vector3Int, ItemStack[]> GetChestsMap() => chests;
+    public Dictionary<Vector3Int, FurnaceState> GetFurnacesMap() => furnaces;
 
     void Update()
     {
+        TickFurnaces(Time.deltaTime);
         if (recipes == null || BlockedByPause) return;
 
         if (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.Tab))
-            SetOpen(!IsOpen);
+        {
+            if (IsOpen) SetOpen(false);
+            else
+            {
+                ActiveContainer = ContainerMode.None;
+                SetOpen(true);
+            }
+        }
+    }
+
+    void TickFurnaces(float dt)
+    {
+        const float cookTime = 3.2f;
+        foreach (var f in furnaces.Values)
+        {
+            if (f.burnRemaining > 0f)
+                f.burnRemaining = Mathf.Max(0f, f.burnRemaining - dt);
+
+            byte smeltedID = GetSmeltResult(f.input.blockID);
+            bool canSmelt = smeltedID != 0 && !f.input.IsEmpty
+                         && (f.output.IsEmpty || (f.output.blockID == smeltedID && f.output.count < MaxStackFor(smeltedID)));
+
+            if (!canSmelt)
+            {
+                f.cookProgress = 0f;
+                continue;
+            }
+
+            if (f.burnRemaining <= 0f)
+            {
+                float fuelBurn = GetFuelDuration(f.fuel.blockID);
+                if (fuelBurn > 0f && !f.fuel.IsEmpty)
+                {
+                    f.fuel.count--;
+                    if (f.fuel.count <= 0) f.fuel.Clear();
+                    f.burnRemaining = fuelBurn;
+                    f.maxBurnDuration = fuelBurn;
+                }
+                else
+                {
+                    f.cookProgress = Mathf.Max(0f, f.cookProgress - dt * 0.5f);
+                    continue;
+                }
+            }
+
+            f.cookProgress += dt / cookTime;
+            if (f.cookProgress >= 1f)
+            {
+                f.cookProgress = 0f;
+                f.input.count--;
+                if (f.input.count <= 0) f.input.Clear();
+
+                if (f.output.IsEmpty)
+                    f.output = new ItemStack { blockID = smeltedID, count = 1 };
+                else
+                    f.output.count++;
+            }
+        }
+    }
+
+    static byte GetSmeltResult(byte inputID)
+    {
+        switch (inputID)
+        {
+            case VoxelBlocks.IronOre: return VoxelBlocks.IronIngot;
+            case VoxelBlocks.Sand: return VoxelBlocks.Glass;
+            case VoxelBlocks.OakLog: return VoxelBlocks.CoalOre;
+            case VoxelBlocks.Stone: return VoxelBlocks.StoneBricks;
+            default: return 0;
+        }
+    }
+
+    static float GetFuelDuration(byte fuelID)
+    {
+        switch (fuelID)
+        {
+            case VoxelBlocks.CoalOre: return 24f;
+            case VoxelBlocks.OakLog: return 12f;
+            case VoxelBlocks.OakPlanks: return 6f;
+            default: return 0f;
+        }
     }
 
     public void SetOpen(bool open)
@@ -321,6 +515,7 @@ public class VoxelInventoryUI : MonoBehaviour
 
         if (!IsOpen)
         {
+            ActiveContainer = ContainerMode.None;
             ReturnTempItemsToInventory();
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
@@ -431,7 +626,11 @@ public class VoxelInventoryUI : MonoBehaviour
         GUI.DrawTexture(new Rect(px, py, panelW, panelH), panelTex);
 
         // Header + Creative mode toggle
-        GUI.Label(new Rect(px + 18f, py + 12f, 380f, 24f), "Inventory & Crafting (E / Esc to close)", headerStyle);
+        string title = ActiveContainer == ContainerMode.Chest ? "Chest Storage (E / Esc to close)"
+                     : ActiveContainer == ContainerMode.Furnace ? "Furnace Smelting (E / Esc to close)"
+                     : ActiveContainer == ContainerMode.CraftingTable ? "Crafting Table 3x3 (E / Esc to close)"
+                     : "Inventory & Crafting (E / Esc to close)";
+        GUI.Label(new Rect(px + 18f, py + 12f, 380f, 24f), title, headerStyle);
         Rect modeBtn = new Rect(px + panelW - 196f, py + 10f, 178f, 26f);
         GUI.DrawTexture(modeBtn, CreativeInfiniteMode ? buttonTex : slotTex);
         if (GUI.Button(modeBtn, CreativeInfiniteMode ? "Infinite Mode: ON" : "Infinite Mode: OFF", labelStyle))
@@ -441,73 +640,110 @@ public class VoxelInventoryUI : MonoBehaviour
         const float gap = 5f;
         string hoveredName = null;
 
-        // 2x2 Crafting Grid
-        float craftX = px + 24f;
-        float craftY = py + 52f;
-        GUI.Label(new Rect(craftX, craftY - 20f, 140f, 18f), "Crafting (2x2)", labelStyle);
-        for (int r = 0; r < 2; r++)
+        float invX = px + (panelW - (9f * slotSize + 8f * gap)) * 0.5f;
+
+        if (ActiveContainer == ContainerMode.Chest && chests.TryGetValue(activeContainerPos, out ItemStack[] chestSlots))
         {
-            for (int c = 0; c < 2; c++)
+            GUI.Label(new Rect(invX, py + 36f, 160f, 18f), "Chest (27 Slots)", labelStyle);
+            for (int row = 0; row < 3; row++)
             {
-                int idx = r * 2 + c;
-                Rect rect = new Rect(craftX + c * (slotSize + gap), craftY + r * (slotSize + gap), slotSize, slotSize);
-                DrawAndHandleSlot(rect, ref craftGrid[idx], mousePos, e, false, ref hoveredName);
+                for (int col = 0; col < 9; col++)
+                {
+                    int idx = row * 9 + col;
+                    Rect rect = new Rect(invX + col * (slotSize + gap), py + 56f + row * (slotSize + gap), slotSize, slotSize);
+                    DrawAndHandleSlot(rect, ref chestSlots[idx], mousePos, e, false, ref hoveredName);
+                }
             }
         }
-
-        // Crafting Output Slot
-        GUI.Label(new Rect(craftX + 114f, craftY + 38f, 30f, 24f), "=>", headerStyle);
-        Rect outRect = new Rect(craftX + 148f, craftY + 26f, slotSize, slotSize);
-        int matchedIdx = FindMatchingGridRecipe();
-        ItemStack outputPreview = matchedIdx >= 0
-            ? new ItemStack { blockID = recipes[matchedIdx].outputID, count = recipes[matchedIdx].outputCount }
-            : default;
-
-        bool outHovered = outRect.Contains(mousePos);
-        GUI.DrawTexture(outRect, outHovered ? slotHoverTex : craftOutTex);
-        if (!outputPreview.IsEmpty)
+        else if (ActiveContainer == ContainerMode.Furnace && furnaces.TryGetValue(activeContainerPos, out FurnaceState furnace))
         {
-            DrawStackContent(outRect, outputPreview, true);
-            if (outHovered) hoveredName = GetBlockName(outputPreview.blockID);
-        }
+            float fx = px + 140f;
+            float fy = py + 62f;
+            GUI.Label(new Rect(fx, fy - 22f, 120f, 18f), "Input (Ore/Sand/Log)", labelStyle);
+            DrawAndHandleSlot(new Rect(fx, fy, slotSize, slotSize), ref furnace.input, mousePos, e, false, ref hoveredName);
 
-        if (outHovered && e.type == EventType.MouseDown && e.button == 0 && matchedIdx >= 0)
+            GUI.Label(new Rect(fx, fy + 54f, 140f, 18f), furnace.burnRemaining > 0f ? $"Burning: {furnace.burnRemaining:F1}s" : "Fuel (Coal/Log/Planks)", labelStyle);
+            DrawAndHandleSlot(new Rect(fx, fy + 74f, slotSize, slotSize), ref furnace.fuel, mousePos, e, false, ref hoveredName);
+
+            Rect progBg = new Rect(fx + 76f, fy + 46f, 120f, 12f);
+            GUI.DrawTexture(progBg, slotTex);
+            GUI.DrawTexture(new Rect(progBg.x, progBg.y, progBg.width * Mathf.Clamp01(furnace.cookProgress), progBg.height), buttonTex);
+
+            GUI.Label(new Rect(fx + 220f, fy + 16f, 120f, 18f), "Smelted Output", labelStyle);
+            DrawAndHandleSlot(new Rect(fx + 220f, fy + 36f, slotSize, slotSize), ref furnace.output, mousePos, e, false, ref hoveredName);
+        }
+        else
         {
-            CraftFromGrid(recipes[matchedIdx], e.shift);
-            e.Use();
+            // 2x2 or 3x3 Crafting Grid
+            int gridDim = ActiveContainer == ContainerMode.CraftingTable ? 3 : 2;
+            float craftSlot = gridDim == 3 ? 42f : slotSize;
+            float craftX = px + 24f;
+            float craftY = py + 50f;
+            GUI.Label(new Rect(craftX, craftY - 20f, 150f, 18f), $"Crafting ({gridDim}x{gridDim})", labelStyle);
+            for (int r = 0; r < gridDim; r++)
+            {
+                for (int c = 0; c < gridDim; c++)
+                {
+                    int idx = r * gridDim + c;
+                    Rect rect = new Rect(craftX + c * (craftSlot + gap), craftY + r * (craftSlot + gap), craftSlot, craftSlot);
+                    DrawAndHandleSlot(rect, ref craftGrid[idx], mousePos, e, false, ref hoveredName);
+                }
+            }
+
+            // Crafting Output Slot
+            float outX = craftX + gridDim * (craftSlot + gap) + 8f;
+            GUI.Label(new Rect(outX, craftY + 36f, 26f, 24f), "=>", headerStyle);
+            Rect outRect = new Rect(outX + 26f, craftY + 24f, slotSize, slotSize);
+            int matchedIdx = FindMatchingGridRecipe();
+            ItemStack outputPreview = matchedIdx >= 0
+                ? new ItemStack { blockID = recipes[matchedIdx].outputID, count = recipes[matchedIdx].outputCount }
+                : default;
+
+            bool outHovered = outRect.Contains(mousePos);
+            GUI.DrawTexture(outRect, outHovered ? slotHoverTex : craftOutTex);
+            if (!outputPreview.IsEmpty)
+            {
+                DrawStackContent(outRect, outputPreview, true);
+                if (outHovered) hoveredName = GetBlockName(outputPreview.blockID);
+            }
+
+            if (outHovered && e.type == EventType.MouseDown && e.button == 0 && matchedIdx >= 0)
+            {
+                CraftFromGrid(recipes[matchedIdx], e.shift);
+                e.Use();
+            }
+
+            // Quick-Craft Recipe Panel (top-right, scrollable)
+            float recX = px + 276f;
+            float recY = py + 52f;
+            float recW = panelW - 292f;
+            float recH = 140f;
+            GUI.Label(new Rect(recX, recY - 20f, 240f, 18f), "Quick Recipes (Scroll)", labelStyle);
+            Rect viewRect = new Rect(recX, recY, recW, recH);
+            Rect contentRect = new Rect(0f, 0f, recW - 18f, recipes.Length * 30f);
+            recipeScroll = GUI.BeginScrollView(viewRect, recipeScroll, contentRect);
+            for (int r = 0; r < recipes.Length; r++)
+            {
+                float rowY = r * 30f;
+                CraftingRecipe rec = recipes[r];
+                bool canCraft = CreativeInfiniteMode || HasIngredients(rec);
+
+                Texture2D outIcon = GetBlockIcon(rec.outputID);
+                if (outIcon != null)
+                    GUI.DrawTexture(new Rect(2f, rowY + 3f, 22f, 22f), outIcon);
+
+                GUI.Label(new Rect(28f, rowY + 3f, contentRect.width - 104f, 22f), rec.label, labelStyle);
+
+                Rect craftBtn = new Rect(contentRect.width - 72f, rowY + 1f, 68f, 24f);
+                GUI.DrawTexture(craftBtn, canCraft ? buttonTex : buttonDisabledTex);
+                if (GUI.Button(craftBtn, "Craft", countStyleCenterFallback()) && canCraft)
+                    QuickCraft(rec);
+            }
+            GUI.EndScrollView();
         }
-
-        // Quick-Craft Recipe Panel (top-right, scrollable)
-        float recX = px + 266f;
-        float recY = py + 52f;
-        float recW = panelW - 282f;
-        float recH = 140f;
-        GUI.Label(new Rect(recX, recY - 20f, 240f, 18f), "Quick Recipes (Scroll)", labelStyle);
-        Rect viewRect = new Rect(recX, recY, recW, recH);
-        Rect contentRect = new Rect(0f, 0f, recW - 18f, recipes.Length * 30f);
-        recipeScroll = GUI.BeginScrollView(viewRect, recipeScroll, contentRect);
-        for (int r = 0; r < recipes.Length; r++)
-        {
-            float rowY = r * 30f;
-            CraftingRecipe rec = recipes[r];
-            bool canCraft = CreativeInfiniteMode || HasIngredients(rec);
-
-            Texture2D outIcon = GetBlockIcon(rec.outputID);
-            if (outIcon != null)
-                GUI.DrawTexture(new Rect(2f, rowY + 3f, 22f, 22f), outIcon);
-
-            GUI.Label(new Rect(28f, rowY + 3f, contentRect.width - 104f, 22f), rec.label, labelStyle);
-
-            Rect craftBtn = new Rect(contentRect.width - 72f, rowY + 1f, 68f, 24f);
-            GUI.DrawTexture(craftBtn, canCraft ? buttonTex : buttonDisabledTex);
-            if (GUI.Button(craftBtn, "Craft", countStyleCenterFallback()) && canCraft)
-                QuickCraft(rec);
-        }
-        GUI.EndScrollView();
 
         // 3x9 Backpack (slots 9..35)
-        float invX = px + (panelW - (9f * slotSize + 8f * gap)) * 0.5f;
-        float invY = py + 216f;
+        float invY = py + 220f;
         GUI.Label(new Rect(invX, invY - 20f, 120f, 18f), "Backpack", labelStyle);
         for (int row = 0; row < 3; row++)
         {

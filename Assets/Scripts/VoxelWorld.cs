@@ -423,6 +423,7 @@ public class VoxelWorld : MonoBehaviour
 
         VoxelSaveSystem.LoadPlayerState(worldName, playerPhysics);
         VoxelSaveSystem.LoadInventoryState(worldName, inventoryUI, hotbarUI);
+        VoxelSaveSystem.LoadContainers(worldName, inventoryUI);
 
         // Build immediate spawn area synchronously around loaded/default player position
         Vector3Int startChunk = WorldToChunkCoord(Vector3Int.FloorToInt(playerPhysics.transform.position));
@@ -512,6 +513,7 @@ public class VoxelWorld : MonoBehaviour
         if (playerPhysics != null)
             VoxelSaveSystem.SavePlayerState(worldName, playerPhysics.transform, playerPhysics.Health, playerPhysics.Hunger, playerPhysics.Oxygen);
         VoxelSaveSystem.SaveInventoryState(worldName, inventoryUI, hotbarUI);
+        VoxelSaveSystem.SaveContainers(worldName, inventoryUI);
 
         foreach (var chunk in chunks.Values)
         {
@@ -552,6 +554,7 @@ public class VoxelWorld : MonoBehaviour
         {
             inventoryUI.SetOpen(false);
             inventoryUI.SetCreativeInfiniteMode(false);
+            inventoryUI.ClearContainers();
             inventoryUI.ResetToStarterInventory();
         }
         if (hotbarUI != null)
@@ -819,6 +822,7 @@ public class VoxelWorld : MonoBehaviour
                         SetWorldBlock(currentTarget.blockPos, VoxelBlocks.Air);
                         if (inventoryUI != null)
                         {
+                            inventoryUI.OnContainerBroken(currentTarget.blockPos);
                             inventoryUI.AddItem(targetID, 1);
                             if (targetID == VoxelBlocks.OakLeaves && UnityEngine.Random.value < 0.15f)
                                 inventoryUI.AddItem(VoxelBlocks.Apple, 1);
@@ -837,9 +841,19 @@ public class VoxelWorld : MonoBehaviour
                 miningProgress = 0f;
             }
 
-            if (Input.GetMouseButtonDown(1) && VoxelBlocks.IsPlaceableBlock(hotbarUI.SelectedBlockID))
+            if (Input.GetMouseButtonDown(1))
             {
-                Vector3Int placePos = currentTarget.blockPos + currentTarget.faceNormal;
+                byte targetedID = GetWorldBlock(currentTarget.blockPos);
+                if (!Input.GetKey(KeyCode.LeftShift) && inventoryUI != null)
+                {
+                    if (targetedID == VoxelBlocks.CraftingTable) { inventoryUI.OpenCraftingTable(); return; }
+                    if (targetedID == VoxelBlocks.Furnace) { inventoryUI.OpenFurnace(currentTarget.blockPos); return; }
+                    if (targetedID == VoxelBlocks.Chest) { inventoryUI.OpenChest(currentTarget.blockPos); return; }
+                }
+
+                if (VoxelBlocks.IsPlaceableBlock(hotbarUI.SelectedBlockID))
+                {
+                    Vector3Int placePos = currentTarget.blockPos + currentTarget.faceNormal;
                 byte blockToPlace = hotbarUI.SelectedBlockID;
                 bool isPlacingWater = blockToPlace == VoxelBlocks.Water;
                 if ((isPlacingWater || Vector3.Distance(placePos + Vector3.one * 0.5f, playerPhysics.transform.position + Vector3.up * 0.9f) > 1.1f)
@@ -849,6 +863,7 @@ public class VoxelWorld : MonoBehaviour
                     if (viewmodelHand != null) viewmodelHand.TriggerSwing(0.20f);
                     OnBlockPlaced?.Invoke(placePos, blockToPlace);
                 }
+            }
             }
         }
         else
@@ -1396,6 +1411,7 @@ public class VoxelWorld : MonoBehaviour
         if (playerPhysics != null)
             VoxelSaveSystem.SavePlayerState(worldName, playerPhysics.transform, playerPhysics.Health, playerPhysics.Hunger, playerPhysics.Oxygen);
         VoxelSaveSystem.SaveInventoryState(worldName, inventoryUI, hotbarUI);
+        VoxelSaveSystem.SaveContainers(worldName, inventoryUI);
 
         pendingChunks.Clear();
         foreach (var chunk in chunks.Values)

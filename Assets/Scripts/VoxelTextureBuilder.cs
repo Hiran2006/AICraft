@@ -7,10 +7,11 @@ public static class VoxelTextureBuilder
     // 5: Oak Log Top | 6: Oak Leaves | 7: Coal Ore | 8: Iron Ore | 9: Water | 10: Glass
     // 11: Oak Planks | 12: Stone Bricks | 13: Glowstone
     // 14: Sand | 15: Sandstone | 16: Snow | 17: Cactus Side | 18: Cactus Top
+    // 19: Table Top | 20: Table Side | 21: Furnace Front | 22: Furnace Side | 23: Chest Front | 24: Chest Side
     public static Texture2DArray BuildDefaultTextureArray()
     {
         const int size = 16;
-        Texture2DArray texArray = new Texture2DArray(size, size, 19, TextureFormat.RGBA32, true)
+        Texture2DArray texArray = new Texture2DArray(size, size, 25, TextureFormat.RGBA32, true)
         {
             filterMode = FilterMode.Point,
             wrapMode = TextureWrapMode.Repeat
@@ -35,6 +36,12 @@ public static class VoxelTextureBuilder
         Color[] snow = new Color[size * size];
         Color[] cactusSide = new Color[size * size];
         Color[] cactusTop = new Color[size * size];
+        Color[] tableTop = new Color[size * size];
+        Color[] tableSide = new Color[size * size];
+        Color[] furnaceFront = new Color[size * size];
+        Color[] furnaceSide = new Color[size * size];
+        Color[] chestFront = new Color[size * size];
+        Color[] chestSide = new Color[size * size];
 
         System.Random rng = new System.Random(42);
 
@@ -132,6 +139,35 @@ public static class VoxelTextureBuilder
                 cactusTop[i] = cDist > 5.8f
                     ? new Color(0.11f + grain * 0.3f, 0.40f + grain * 0.3f, 0.13f + grain * 0.3f)
                     : new Color(0.24f + grain * 0.4f, 0.58f + grain * 0.4f, 0.22f + grain * 0.4f);
+
+                // Crafting Table Top (3x3 dark grid over oak) & Side
+                bool tBorder = x == 0 || x == 15 || y == 0 || y == 15;
+                bool tGrid = (x == 5 || x == 10 || y == 5 || y == 10) && !tBorder;
+                tableTop[i] = tBorder
+                    ? new Color(0.42f + grain * 0.4f, 0.26f + grain * 0.3f, 0.13f)
+                    : (tGrid ? new Color(0.24f, 0.15f, 0.08f) : new Color(0.72f + grain * 0.5f, 0.54f + grain * 0.4f, 0.31f));
+                bool tSideTool = (y >= 4 && y <= 11) && (x == 4 || x == 11);
+                tableSide[i] = tBorder
+                    ? new Color(0.40f + grain * 0.4f, 0.25f, 0.12f)
+                    : (tSideTool ? new Color(0.62f, 0.64f, 0.68f) : new Color(0.58f + grain * 0.5f, 0.40f + grain * 0.4f, 0.21f));
+
+                // Furnace Front (stone body + glowing hearth + top slot) & Side
+                bool fRim = x <= 1 || x >= 14 || y <= 1 || y >= 14;
+                bool fMouth = x >= 4 && x <= 11 && y >= 2 && y <= 6;
+                bool fSlot = x >= 4 && x <= 11 && y >= 10 && y <= 12;
+                furnaceSide[i] = fRim ? new Color(0.36f + grain * 0.4f, 0.36f + grain * 0.4f, 0.38f) : sCol;
+                if (fMouth)
+                    furnaceFront[i] = (y <= 3 || (x + y) % 3 == 0) ? new Color(0.98f, 0.54f, 0.14f) : new Color(0.16f, 0.10f, 0.08f);
+                else if (fSlot)
+                    furnaceFront[i] = new Color(0.16f, 0.16f, 0.18f);
+                else
+                    furnaceFront[i] = furnaceSide[i];
+
+                // Chest Front (plank body + dark rim + iron/gold latch) & Side
+                bool chRim = x == 0 || x == 15 || y == 0 || y == 15 || y == 10;
+                bool chLatch = x >= 6 && x <= 9 && y >= 8 && y <= 11;
+                chestSide[i] = chRim ? new Color(0.28f, 0.17f, 0.08f) : new Color(0.64f + grain * 0.5f, 0.43f + grain * 0.4f, 0.19f);
+                chestFront[i] = chLatch ? new Color(0.88f, 0.78f, 0.28f) : chestSide[i];
             }
         }
 
@@ -154,6 +190,12 @@ public static class VoxelTextureBuilder
         texArray.SetPixels(snow, 16);
         texArray.SetPixels(cactusSide, 17);
         texArray.SetPixels(cactusTop, 18);
+        texArray.SetPixels(tableTop, 19);
+        texArray.SetPixels(tableSide, 20);
+        texArray.SetPixels(furnaceFront, 21);
+        texArray.SetPixels(furnaceSide, 22);
+        texArray.SetPixels(chestFront, 23);
+        texArray.SetPixels(chestSide, 24);
         texArray.Apply(true);
 
         return texArray;

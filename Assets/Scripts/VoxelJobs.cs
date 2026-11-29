@@ -23,6 +23,9 @@ public static class VoxelBlocks
     public const byte Sandstone = 14;
     public const byte Snow = 15;
     public const byte Cactus = 16;
+    public const byte CraftingTable = 17;
+    public const byte Furnace = 18;
+    public const byte Chest = 19;
 
     // Non-placeable crafting items & tools
     public const byte IronIngot = 20;
@@ -50,10 +53,11 @@ public static class VoxelBlocks
     {
         if (!IsTool(heldID)) return 1f;
 
+        bool isAxeTarget = targetBlockID == OakLog || targetBlockID == OakPlanks || targetBlockID == Cactus || targetBlockID == OakLeaves
+                        || targetBlockID == CraftingTable || targetBlockID == Chest;
         bool isPickTarget = targetBlockID == Stone || targetBlockID == StoneBricks || targetBlockID == Sandstone
                          || targetBlockID == CoalOre || targetBlockID == IronOre || targetBlockID == Glowstone
-                         || targetBlockID == Glass;
-        bool isAxeTarget = targetBlockID == OakLog || targetBlockID == OakPlanks || targetBlockID == Cactus || targetBlockID == OakLeaves;
+                         || targetBlockID == Glass || targetBlockID == Furnace;
         bool isShovelTarget = targetBlockID == Dirt || targetBlockID == Grass || targetBlockID == Sand || targetBlockID == Snow;
 
         if ((heldID == WoodPickaxe && isPickTarget) || (heldID == WoodAxe && isAxeTarget) || (heldID == WoodShovel && isShovelTarget))
@@ -81,12 +85,15 @@ public static class VoxelBlocks
                 return 0.45f;
             case OakLog:
             case OakPlanks:
+            case CraftingTable:
+            case Chest:
                 return 0.85f;
             case Stone:
             case StoneBricks:
             case Sandstone:
             case CoalOre:
             case Glowstone:
+            case Furnace:
                 return 1.20f;
             case IronOre:
                 return 1.60f;
@@ -115,6 +122,9 @@ public static class VoxelBlocks
             case Sandstone: return 15;
             case Snow: return 16;
             case Cactus: return 17;
+            case CraftingTable: return 20;
+            case Furnace: return 21;
+            case Chest: return 23;
             default: return 3;
         }
     }
@@ -790,6 +800,12 @@ public struct PaddedGreedyMeshJob : IJob
                 return 17; // Slice 16: Snow
             case VoxelBlocks.Cactus:
                 return (axis == 1) ? 19 : 18; // Slice 18: Cactus Top/Bottom | Slice 17: Cactus Side
+            case VoxelBlocks.CraftingTable:
+                return (axis == 1 && positive) ? 20 : 21; // Slice 19: Table Top | Slice 20: Table Side
+            case VoxelBlocks.Furnace:
+                return (axis == 2 && positive) ? 22 : 23; // Slice 21: Furnace Front | Slice 22: Furnace Stone
+            case VoxelBlocks.Chest:
+                return (axis == 2 && positive) ? 24 : 25; // Slice 23: Chest Front | Slice 24: Chest Wood
             default:
                 return 4; // Fallback: Stone
         }
