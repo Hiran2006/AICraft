@@ -1,9 +1,62 @@
+using System.Collections.Generic;
 using System.IO;
 using Unity.Collections;
 using UnityEngine;
 
 public static class VoxelSaveSystem
 {
+    public struct WorldMeta
+    {
+        public string worldName;
+        public int seed;
+        public bool creativeDefault;
+    }
+
+    public static List<WorldMeta> ListSavedWorlds()
+    {
+        var result = new List<WorldMeta>();
+        string root = Path.Combine(Application.persistentDataPath, "Worlds");
+        if (!Directory.Exists(root)) return result;
+
+        string[] dirs = Directory.GetDirectories(root);
+        for (int i = 0; i < dirs.Length; i++)
+        {
+            string name = Path.GetFileName(dirs[i]);
+            int seed = 42;
+            bool creative = false;
+            LoadWorldMeta(name, out seed, out creative);
+            result.Add(new WorldMeta { worldName = name, seed = seed, creativeDefault = creative });
+        }
+        return result;
+    }
+
+    public static void SaveWorldMeta(string worldName, int seed, bool creativeDefault = false)
+    {
+        string path = Path.Combine(GetWorldDir(worldName), "world.dat");
+        using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+        using (var bw = new BinaryWriter(fs))
+        {
+            bw.Write(seed);
+            bw.Write(creativeDefault);
+        }
+    }
+
+    public static bool LoadWorldMeta(string worldName, out int seed, out bool creativeDefault)
+    {
+        seed = 42;
+        creativeDefault = false;
+        string path = Path.Combine(Application.persistentDataPath, "Worlds", worldName, "world.dat");
+        if (!File.Exists(path)) return false;
+
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read))
+        using (var br = new BinaryReader(fs))
+        {
+            seed = br.ReadInt32();
+            if (fs.Position < fs.Length)
+                creativeDefault = br.ReadBoolean();
+        }
+        return true;
+    }
     private static string GetWorldDir(string worldName)
     {
         string dir = Path.Combine(Application.persistentDataPath, "Worlds", worldName);

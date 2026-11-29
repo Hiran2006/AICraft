@@ -135,6 +135,7 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
     [WriteOnly] public NativeArray<byte> paddedVoxels;
     public int3 chunkOriginWorld;
     public int paddedSize;
+    public int worldSeed;
 
     public void Execute(int index)
     {
@@ -152,13 +153,13 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
             return;
         }
 
-        int surfaceY = GetSurfaceHeight(wx, wz);
-        int biome = GetBiome(wx, wz);
+        int surfaceY = GetSurfaceHeight(wx, wz, worldSeed);
+        int biome = GetBiome(wx, wz, worldSeed);
 
         // Above ground: check deterministic trees/cacti, otherwise fill sea-level basins with water
         if (wy > surfaceY)
         {
-            byte structVoxel = SampleSurfaceStructureVoxel(wx, wy, wz);
+            byte structVoxel = SampleSurfaceStructureVoxel(wx, wy, wz, worldSeed);
             if (structVoxel != VoxelBlocks.Air)
             {
                 paddedVoxels[index] = structVoxel;
@@ -230,10 +231,17 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
     public const int BiomeDesert = 2;
     public const int BiomeSnow = 3;
 
-    public static int GetBiome(int wx, int wz)
+    public static float2 GetSeedOffset(int seed)
     {
-        float temp = noise.snoise(new float2(wx * 0.0065f + 123.4f, wz * 0.0065f + 567.8f));
-        float moist = noise.snoise(new float2(wx * 0.0075f - 432.1f, wz * 0.0075f + 219.3f));
+        uint h = math.hash(new int2(seed, seed ^ 0x517cc1b7));
+        return new float2((h & 0xFFFFu) * 0.13f, ((h >> 16) & 0xFFFFu) * 0.17f);
+    }
+
+    public static int GetBiome(int wx, int wz, int seed = 0)
+    {
+        float2 off = GetSeedOffset(seed);
+        float temp = noise.snoise(new float2(wx * 0.0065f + 123.4f + off.x, wz * 0.0065f + 567.8f + off.y));
+        float moist = noise.snoise(new float2(wx * 0.0075f - 432.1f + off.y, wz * 0.0075f + 219.3f - off.x));
 
         if (temp > 0.28f) return BiomeDesert;
         if (temp < -0.25f) return BiomeSnow;
@@ -241,11 +249,12 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
         return BiomePlains;
     }
 
-    public static int GetSurfaceHeight(int wx, int wz)
+    public static int GetSurfaceHeight(int wx, int wz, int seed = 0)
     {
-        float n1 = noise.snoise(new float2(wx * 0.02f, wz * 0.02f)) * 12f;
-        float n2 = noise.snoise(new float2(wx * 0.07f, wz * 0.07f)) * 3f;
-        float temp = noise.snoise(new float2(wx * 0.0065f + 123.4f, wz * 0.0065f + 567.8f));
+        float2 off = GetSeedOffset(seed);
+        float n1 = noise.snoise(new float2(wx * 0.02f + off.x, wz * 0.02f + off.y)) * 12f;
+        float n2 = noise.snoise(new float2(wx * 0.07f - off.y, wz * 0.07f + off.x)) * 3f;
+        float temp = noise.snoise(new float2(wx * 0.0065f + 123.4f + off.x, wz * 0.0065f + 567.8f + off.y));
 
         // Smoothly elevate cold snowy peaks while softening desert dunes
         float snowBoost = math.saturate((-temp - 0.20f) * 3.0f) * 8f;
@@ -255,11 +264,11 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
         return (int)math.floor(18f + (n1 + n2) * heightScale + snowBoost);
     }
 
-    static bool HasTreeRootAt(int tx, int tz, int biome)
+    static bool HasTreeRootAt(int tx, int tz, int biome, int seed)
     {
         if (biome == BiomeDesert) return false;
 
-        uint h = math.hash(new int2(tx, tz));
+        uint h = math.hash(new int3(tx, tz, seed));
         uint mask = (biome == BiomeForest) ? 15u : ((biome == BiomeSnow) ? 127u : 63u);
         if ((h & mask) != 0u) return false;
 
@@ -269,32 +278,32 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
             for (int dz = -2; dz <= 2; dz++)
             {
                 if (dx == 0 && dz == 0) continue;
-                int nbBiome = GetBiome(tx + dx, tz + dz);
+                int nbBiome = GetBiome(tx + dx, tz + dz, seed);
                 if (nbBiome == BiomeDesert) continue;
                 uint nbMask = (nbBiome == BiomeForest) ? 15u : ((nbBiome == BiomeSnow) ? 127u : 63u);
-                uint nh = math.hash(new int2(tx + dx, tz + dz));
+                uint nh = math.hash(new int3(tx + dx, tz + dz, seed));
                 if ((nh & nbMask) == 0u && nh < h) return false;
             }
         }
         return true;
     }
 
-    static bool HasCactusAt(int wx, int wz)
+    static bool HasCactusAt(int wx, int wz, int seed)
     {
-        if (GetBiome(wx, wz) != BiomeDesert) return false;
-        uint h = math.hash(new int2(wx * 13 + 7, wz * 17 + 11));
+        if (GetBiome(wx, wz, seed) != BiomeDesert) return false;
+        uint h = math.hash(new int3(wx * 13 + 7, wz * 17 + 11, seed));
         return (h & 63u) == 0u;
     }
 
-    static byte SampleSurfaceStructureVoxel(int wx, int wy, int wz)
+    static byte SampleSurfaceStructureVoxel(int wx, int wy, int wz, int seed)
     {
         // Desert cacti (single column 2..3 blocks tall)
-        if (HasCactusAt(wx, wz))
+        if (HasCactusAt(wx, wz, seed))
         {
-            int rootY = GetSurfaceHeight(wx, wz);
+            int rootY = GetSurfaceHeight(wx, wz, seed);
             if (rootY > SeaLevel)
             {
-                int cactusH = 2 + (int)(math.hash(new int2(wx, wz)) % 2u);
+                int cactusH = 2 + (int)(math.hash(new int3(wx, wz, seed)) % 2u);
                 if (wy > rootY && wy <= rootY + cactusH)
                     return VoxelBlocks.Cactus;
             }
@@ -307,10 +316,10 @@ public struct GeneratePaddedTerrainJob : IJobParallelFor
             {
                 int tx = wx + dx;
                 int tz = wz + dz;
-                int biome = GetBiome(tx, tz);
-                if (!HasTreeRootAt(tx, tz, biome)) continue;
+                int biome = GetBiome(tx, tz, seed);
+                if (!HasTreeRootAt(tx, tz, biome, seed)) continue;
 
-                int rootY = GetSurfaceHeight(tx, tz);
+                int rootY = GetSurfaceHeight(tx, tz, seed);
                 if (rootY <= SeaLevel || (biome == BiomeSnow && rootY > 28)) continue;
 
                 int trunkHeight = 4 + (int)(math.hash(new int2(tx * 3, tz * 7)) % 3u); // 4..6 blocks tall
@@ -371,6 +380,7 @@ public struct ComputeChunkLightJob : IJob
     public NativeArray<byte> paddedLight; // High nibble: sky (0..15), Low nibble: block (0..15)
     public int3 chunkOriginWorld;
     public int paddedSize;
+    public int worldSeed;
     public bool seedFromBorder;
     public bool hasTopNeighborLight;
     public bool clearBlockLightBeforeSeed;
@@ -427,7 +437,7 @@ public struct ComputeChunkLightJob : IJob
                 int topIdx = px + n * (pz + n * topY);
                 int sky = hasTopNeighborLight
                     ? ((paddedLight[topIdx] >> 4) & 0xF)
-                    : (topWorldY > GeneratePaddedTerrainJob.GetSurfaceHeight(wx, wz) ? 15 : 0);
+                    : (topWorldY > GeneratePaddedTerrainJob.GetSurfaceHeight(wx, wz, worldSeed) ? 15 : 0);
 
                 for (int py = topY; py >= 0; py--)
                 {

@@ -75,7 +75,7 @@ public class VoxelPauseMenuUI : MonoBehaviour
         float y = (Screen.height - h) * 0.5f;
         GUI.DrawTexture(new Rect(x, y, w, h), panelTex);
 
-        GUI.Label(new Rect(x + 20f, y + 14f, w - 40f, 28f), "PAUSED & SETTINGS", titleStyle);
+        GUI.Label(new Rect(x + 20f, y + 14f, w - 40f, 28f), $"PAUSED  •  {world.worldName} (Seed {world.worldSeed})", titleStyle);
 
         float cy = y + 54f;
 

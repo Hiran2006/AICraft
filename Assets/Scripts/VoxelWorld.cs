@@ -19,23 +19,28 @@ public class VoxelChunk
     public bool IsModified { get; set; }
     public bool IsTerrainReady { get; private set; }
     public bool HasPendingJob { get; private set; }
+    public bool HasRenderedGeometry { get; private set; }
     public JobHandle PendingHandle { get; private set; }
 
+    private readonly MeshRenderer meshRenderer;
+    private readonly int worldSeed;
     private NativeList<VoxelVertex> pendingVerts;
     private NativeList<int> pendingOpaqueTris;
     private NativeList<int> pendingTransparentTris;
     private NativeArray<byte> pendingSavedInterior;
 
-    public VoxelChunk(Vector3Int coord, Material[] materials, Transform parent)
+    public VoxelChunk(Vector3Int coord, Material[] materials, Transform parent, int seed = 0)
     {
         Coord = coord;
+        worldSeed = seed;
         GameObject = new GameObject($"Chunk_{coord.x}_{coord.y}_{coord.z}");
         GameObject.transform.parent = parent;
         GameObject.transform.position = (Vector3)(coord * Size);
 
         var filter = GameObject.AddComponent<MeshFilter>();
-        var renderer = GameObject.AddComponent<MeshRenderer>();
-        renderer.sharedMaterials = materials;
+        meshRenderer = GameObject.AddComponent<MeshRenderer>();
+        meshRenderer.sharedMaterials = materials;
+        meshRenderer.enabled = false;
 
         Mesh = new Mesh { indexFormat = IndexFormat.UInt32 };
         filter.sharedMesh = Mesh;
@@ -185,7 +190,8 @@ public class VoxelChunk
     {
         paddedVoxels = PaddedVoxels,
         chunkOriginWorld = new int3(Coord.x * Size, Coord.y * Size, Coord.z * Size),
-        paddedSize = PaddedSize
+        paddedSize = PaddedSize,
+        worldSeed = worldSeed
     };
 
     ComputeChunkLightJob CreateLightJob(bool seedFromBorder, bool hasTopNeighborLight, bool clearBlockLight) => new ComputeChunkLightJob
@@ -194,6 +200,7 @@ public class VoxelChunk
         paddedLight = PaddedLight,
         chunkOriginWorld = new int3(Coord.x * Size, Coord.y * Size, Coord.z * Size),
         paddedSize = PaddedSize,
+        worldSeed = worldSeed,
         seedFromBorder = seedFromBorder,
         hasTopNeighborLight = hasTopNeighborLight,
         clearBlockLightBeforeSeed = clearBlockLight
@@ -242,7 +249,10 @@ public class VoxelChunk
         meshData.SetSubMesh(1, new SubMeshDescriptor(opaqueCount, transparentCount));
 
         Mesh.ApplyAndDisposeWritableMeshData(meshDataArray, Mesh);
-        Mesh.RecalculateBounds();
+        HasRenderedGeometry = totalIndices > 0;
+        meshRenderer.enabled = HasRenderedGeometry;
+        if (HasRenderedGeometry)
+            Mesh.RecalculateBounds();
     }
 
     public void Dispose()
@@ -272,6 +282,7 @@ public class VoxelWorld : MonoBehaviour
     public VoxelAudio voxelAudio;
     public VoxelPauseMenuUI pauseMenuUI;
     public string worldName = "DefaultWorld";
+    public int worldSeed = 42;
 
     public System.Action<byte> OnBlockMiningHit;
     public System.Action<Vector3Int, byte> OnBlockBroken;
@@ -296,6 +307,12 @@ public class VoxelWorld : MonoBehaviour
     private Texture2D heartFullTex;
     private Texture2D heartHalfTex;
     private Texture2D heartEmptyTex;
+    private Texture2D debugBgTex;
+    private GUIStyle debugTextStyle;
+    private bool showDebugHUD;
+    private float fpsTimer;
+    private int fpsFrames;
+    private int currentFps;
     private Vector3Int lastPlayerChunk = new Vector3Int(int.MaxValue, int.MaxValue, int.MaxValue);
 
     // Selection wireframe & progressive mining state
@@ -336,6 +353,18 @@ public class VoxelWorld : MonoBehaviour
         heartFullTex = MakeSolidTex(new Color(0.86f, 0.16f, 0.18f, 0.96f));
         heartHalfTex = MakeSolidTex(new Color(0.92f, 0.45f, 0.25f, 0.96f));
         heartEmptyTex = MakeSolidTex(new Color(0.16f, 0.16f, 0.18f, 0.85f));
+        debugBgTex = MakeSolidTex(new Color(0.05f, 0.06f, 0.09f, 0.72f));
+
+        if (VoxelSaveSystem.LoadWorldMeta(worldName, out int savedSeed, out bool creativeDefault))
+        {
+            worldSeed = savedSeed;
+            if (inventoryUI != null && creativeDefault)
+                inventoryUI.SetCreativeInfiniteMode(true);
+        }
+        else
+        {
+            VoxelSaveSystem.SaveWorldMeta(worldName, worldSeed, false);
+        }
 
         if (inventoryUI == null)
             inventoryUI = gameObject.AddComponent<VoxelInventoryUI>();
@@ -387,6 +416,18 @@ public class VoxelWorld : MonoBehaviour
 
     void Update()
     {
+        fpsFrames++;
+        fpsTimer += Time.unscaledDeltaTime;
+        if (fpsTimer >= 0.5f)
+        {
+            currentFps = Mathf.RoundToInt(fpsFrames / fpsTimer);
+            fpsFrames = 0;
+            fpsTimer = 0f;
+        }
+
+        if (Input.GetKeyDown(KeyCode.F3))
+            showDebugHUD = !showDebugHUD;
+
         if (Input.GetKeyDown(KeyCode.Escape))
         {
             if (inventoryUI != null && inventoryUI.IsOpen)
@@ -413,7 +454,7 @@ public class VoxelWorld : MonoBehaviour
             if (playerPhysics != null)
             {
                 Vector3Int p = Vector3Int.FloorToInt(playerPhysics.transform.position);
-                int biome = GeneratePaddedTerrainJob.GetBiome(p.x, p.z);
+                int biome = GeneratePaddedTerrainJob.GetBiome(p.x, p.z, worldSeed);
                 dayNightCycle.CurrentBiomeLabel = biome == GeneratePaddedTerrainJob.BiomeDesert ? "Desert"
                     : biome == GeneratePaddedTerrainJob.BiomeSnow ? "Snowy Peaks"
                     : biome == GeneratePaddedTerrainJob.BiomeForest ? "Forest"
@@ -445,6 +486,7 @@ public class VoxelWorld : MonoBehaviour
 
     public void SaveWorldNow()
     {
+        VoxelSaveSystem.SaveWorldMeta(worldName, worldSeed, inventoryUI != null && inventoryUI.CreativeInfiniteMode);
         if (playerPhysics != null)
             VoxelSaveSystem.SavePlayerState(worldName, playerPhysics.transform, playerPhysics.Health);
         VoxelSaveSystem.SaveInventoryState(worldName, inventoryUI, hotbarUI);
@@ -474,6 +516,7 @@ public class VoxelWorld : MonoBehaviour
         chunks.Clear();
 
         VoxelSaveSystem.DeleteWorld(worldName);
+        VoxelSaveSystem.SaveWorldMeta(worldName, worldSeed, false);
 
         if (playerPhysics != null)
         {
@@ -614,7 +657,7 @@ public class VoxelWorld : MonoBehaviour
 
     void CreateAndBuildChunkImmediate(Vector3Int coord)
     {
-        var chunk = new VoxelChunk(coord, chunkMaterials, transform);
+        var chunk = new VoxelChunk(coord, chunkMaterials, transform, worldSeed);
         chunks[coord] = chunk;
         chunk.BuildImmediate(worldName);
         StitchBordersWithLoadedNeighbors(chunk);
@@ -622,7 +665,7 @@ public class VoxelWorld : MonoBehaviour
 
     void ScheduleChunkAsync(Vector3Int coord)
     {
-        var chunk = new VoxelChunk(coord, chunkMaterials, transform);
+        var chunk = new VoxelChunk(coord, chunkMaterials, transform, worldSeed);
         chunks[coord] = chunk;
 
         NativeArray<byte> savedInterior = default;
@@ -880,6 +923,9 @@ public class VoxelWorld : MonoBehaviour
         }
 
         if ((inventoryUI != null && inventoryUI.IsOpen) || (pauseMenuUI != null && pauseMenuUI.IsPaused)) return;
+
+        if (showDebugHUD)
+            DrawDebugHUD();
 
         // 10-Heart Survival Health bar above hotbar
         if (playerPhysics != null && (inventoryUI == null || !inventoryUI.CreativeInfiniteMode))
@@ -1207,6 +1253,57 @@ public class VoxelWorld : MonoBehaviour
         RefreshStreamingAroundPlayer();
     }
 
+    void DrawDebugHUD()
+    {
+        if (debugBgTex == null) return;
+        if (debugTextStyle == null)
+        {
+            debugTextStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 12,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.UpperLeft
+            };
+            debugTextStyle.normal.textColor = Color.white;
+        }
+
+        Vector3 pos = playerPhysics != null ? playerPhysics.transform.position : Vector3.zero;
+        Vector3Int blockPos = Vector3Int.FloorToInt(pos);
+        Vector3Int chunkCoord = WorldToChunkCoord(blockPos);
+
+        int skyLight = 0, blockLight = 0;
+        if (playerCamera != null)
+        {
+            Vector3Int eyeBlock = Vector3Int.FloorToInt(playerCamera.transform.position);
+            Vector3Int eyeChunk = WorldToChunkCoord(eyeBlock);
+            if (chunks.TryGetValue(eyeChunk, out VoxelChunk ec) && ec.IsTerrainReady)
+            {
+                Vector3Int el = WorldToLocalCoord(eyeBlock, eyeChunk);
+                byte packed = ec.GetPaddedLight(el.x + 1, el.y + 1, el.z + 1);
+                skyLight = (packed >> 4) & 0xF;
+                blockLight = packed & 0xF;
+            }
+        }
+
+        int visibleCount = 0;
+        foreach (var ch in chunks.Values)
+            if (ch.HasRenderedGeometry) visibleCount++;
+
+        string biome = dayNightCycle != null ? dayNightCycle.CurrentBiomeLabel : "Unknown";
+        float ms = currentFps > 0 ? (1000f / currentFps) : 0f;
+
+        string info =
+            $"AICraft Engine (F3)  |  {currentFps} FPS ({ms:F1} ms)\n" +
+            $"World: {worldName}  |  Seed: {worldSeed}\n" +
+            $"XYZ: {pos.x:F2}, {pos.y:F2}, {pos.z:F2}  |  Chunk: ({chunkCoord.x}, {chunkCoord.y}, {chunkCoord.z})\n" +
+            $"Biome: {biome}  |  Light (Sky/Block): {skyLight}/{blockLight}\n" +
+            $"Chunks: {chunks.Count} ({visibleCount} visible)  |  Async: {pendingChunks.Count}  |  Queue: {loadQueue.Count}  |  Sim: {simQueue.Count}";
+
+        Rect rect = new Rect(12f, 12f, 460f, 94f);
+        GUI.DrawTexture(rect, debugBgTex);
+        GUI.Label(new Rect(rect.x + 8f, rect.y + 6f, rect.width - 16f, rect.height - 12f), info, debugTextStyle);
+    }
+
     void DrawHealthBar()
     {
         const int heartCount = 10;
@@ -1274,6 +1371,8 @@ public class VoxelWorld : MonoBehaviour
             Destroy(heartHalfTex);
         if (heartEmptyTex != null)
             Destroy(heartEmptyTex);
+        if (debugBgTex != null)
+            Destroy(debugBgTex);
         if (lineMaterial != null)
             Destroy(lineMaterial);
     }
