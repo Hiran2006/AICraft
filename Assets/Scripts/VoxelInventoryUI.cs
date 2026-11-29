@@ -97,6 +97,7 @@ public class VoxelInventoryUI : MonoBehaviour
         RegisterCustomItem(VoxelBlocks.WoodShovel, "Wood Shovel");
         RegisterCustomItem(VoxelBlocks.StoneShovel, "Stone Shovel");
         RegisterCustomItem(VoxelBlocks.IronShovel, "Iron Shovel");
+        RegisterCustomItem(VoxelBlocks.Apple, "Apple");
 
         recipes = new[]
         {
@@ -302,6 +303,7 @@ public class VoxelInventoryUI : MonoBehaviour
         slots[14] = new ItemStack { blockID = VoxelBlocks.Snow, count = 16 };
         slots[15] = new ItemStack { blockID = VoxelBlocks.Cactus, count = 4 };
         slots[16] = new ItemStack { blockID = VoxelBlocks.WoodPickaxe, count = 1 };
+        slots[17] = new ItemStack { blockID = VoxelBlocks.Apple, count = 4 };
     }
 
     void Update()

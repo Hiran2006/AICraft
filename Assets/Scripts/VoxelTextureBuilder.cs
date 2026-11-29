@@ -173,6 +173,37 @@ public static class VoxelTextureBuilder
         Color clear = new Color(0f, 0f, 0f, 0f);
         for (int i = 0; i < px.Length; i++) px[i] = clear;
 
+        if (itemID == VoxelBlocks.Apple)
+        {
+            Color red = new Color(0.86f, 0.14f, 0.16f, 1f);
+            Color hi = new Color(0.98f, 0.44f, 0.40f, 1f);
+            Color dark = new Color(0.54f, 0.08f, 0.10f, 1f);
+            for (int y = 2; y <= 11; y++)
+            {
+                for (int x = 3; x <= 12; x++)
+                {
+                    float dx = (x - 7.5f) / 4.8f;
+                    float dy = (y - 6.5f) / 4.8f;
+                    float r = dx * dx + dy * dy;
+                    if (r <= 1.0f)
+                    {
+                        if (y == 11 && (x == 7 || x == 8)) continue;
+                        if (r > 0.72f) px[x + y * size] = dark;
+                        else if (x <= 6 && y >= 7) px[x + y * size] = hi;
+                        else px[x + y * size] = red;
+                    }
+                }
+            }
+            px[7 + 12 * size] = new Color(0.45f, 0.28f, 0.12f, 1f);
+            px[8 + 13 * size] = new Color(0.45f, 0.28f, 0.12f, 1f);
+            px[9 + 13 * size] = new Color(0.24f, 0.68f, 0.22f, 1f);
+            px[10 + 13 * size] = new Color(0.24f, 0.68f, 0.22f, 1f);
+            px[9 + 12 * size] = new Color(0.18f, 0.54f, 0.16f, 1f);
+            tex.SetPixels(px);
+            tex.Apply();
+            return tex;
+        }
+
         if (itemID == VoxelBlocks.IronIngot)
         {
             Color body = new Color(0.78f, 0.80f, 0.84f, 1f);

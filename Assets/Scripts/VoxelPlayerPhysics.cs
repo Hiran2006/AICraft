@@ -16,7 +16,11 @@ public class VoxelPlayerPhysics : MonoBehaviour
 
     [Header("Survival & Health")]
     public const int MaxHealth = 20;
+    public const int MaxHunger = 20;
+    public const int MaxOxygen = 20;
     public int Health { get; private set; } = MaxHealth;
+    public int Hunger { get; private set; } = MaxHunger;
+    public int Oxygen { get; private set; } = MaxOxygen;
     public bool Invulnerable { get; set; }
     public float DamageFlashAlpha { get; private set; }
     public bool IsSprinting { get; private set; }
@@ -45,6 +49,19 @@ public class VoxelPlayerPhysics : MonoBehaviour
 
     public void SetHealth(int hp) => Health = Mathf.Clamp(hp, 1, MaxHealth);
 
+    public void SetSurvivalStats(int hp, int hunger, int oxygen)
+    {
+        Health = Mathf.Clamp(hp, 1, MaxHealth);
+        Hunger = Mathf.Clamp(hunger, 0, MaxHunger);
+        Oxygen = Mathf.Clamp(oxygen, 0, MaxOxygen);
+    }
+
+    public void RestoreHunger(int amount)
+    {
+        if (amount > 0)
+            Hunger = Mathf.Min(MaxHunger, Hunger + amount);
+    }
+
     public void ResetVelocity()
     {
         velocity = Vector3.zero;
@@ -65,6 +82,8 @@ public class VoxelPlayerPhysics : MonoBehaviour
         if (Health <= 0)
         {
             Health = MaxHealth;
+            Hunger = MaxHunger;
+            Oxygen = MaxOxygen;
             OnPlayerDied?.Invoke();
         }
     }
@@ -75,6 +94,12 @@ public class VoxelPlayerPhysics : MonoBehaviour
     private bool wasInWater;
     private float fallPeakY;
     private float cactusDamageTimer;
+    private float oxygenDrainTimer;
+    private float oxygenRefillTimer;
+    private float drownDamageTimer;
+    private float hungerDrainAccum;
+    private float regenTimer;
+    private float starveTimer;
     private float stepDistanceAccum;
     private float pitch;
     private Camera cachedCamera;
@@ -201,6 +226,7 @@ public class VoxelPlayerPhysics : MonoBehaviour
         Vector3 moved = transform.position - beforeMove;
         float horizMoved = Mathf.Sqrt(moved.x * moved.x + moved.z * moved.z);
         HorizontalSpeed = dt > 0.0001f ? (horizMoved / dt) : 0f;
+        UpdateSurvivalMeters(dt, horizMoved);
         if (horizMoved > 0.0001f)
         {
             stepDistanceAccum += horizMoved;
@@ -261,6 +287,92 @@ public class VoxelPlayerPhysics : MonoBehaviour
 
         transform.position = pos;
         return hitHorizontal;
+    }
+
+    void UpdateSurvivalMeters(float dt, float horizMoved)
+    {
+        if (Invulnerable)
+        {
+            Oxygen = MaxOxygen;
+            Hunger = MaxHunger;
+            return;
+        }
+
+        // Underwater oxygen drain & drowning
+        if (IsEyeUnderwater)
+        {
+            oxygenRefillTimer = 0f;
+            if (Oxygen > 0)
+            {
+                oxygenDrainTimer += dt;
+                if (oxygenDrainTimer >= 0.5f)
+                {
+                    oxygenDrainTimer -= 0.5f;
+                    Oxygen = Mathf.Max(0, Oxygen - 1);
+                }
+            }
+            else
+            {
+                drownDamageTimer += dt;
+                if (drownDamageTimer >= 1.0f)
+                {
+                    drownDamageTimer -= 1.0f;
+                    TakeDamage(2);
+                }
+            }
+        }
+        else
+        {
+            oxygenDrainTimer = 0f;
+            drownDamageTimer = 0f;
+            if (Oxygen < MaxOxygen)
+            {
+                oxygenRefillTimer += dt;
+                if (oxygenRefillTimer >= 0.12f)
+                {
+                    oxygenRefillTimer -= 0.12f;
+                    Oxygen = Mathf.Min(MaxOxygen, Oxygen + 1);
+                }
+            }
+        }
+
+        // Hunger drain, natural regen, and starvation
+        float drainRate = horizMoved > 0.001f ? (IsSprinting ? 2.5f : 1.0f) : 0.15f;
+        hungerDrainAccum += dt * drainRate;
+        if (hungerDrainAccum >= 18f)
+        {
+            hungerDrainAccum -= 18f;
+            Hunger = Mathf.Max(0, Hunger - 1);
+        }
+
+        if (Hunger >= 16 && Health < MaxHealth)
+        {
+            regenTimer += dt;
+            if (regenTimer >= 3.5f)
+            {
+                regenTimer -= 3.5f;
+                Health = Mathf.Min(MaxHealth, Health + 1);
+                Hunger = Mathf.Max(0, Hunger - 1);
+            }
+        }
+        else
+        {
+            regenTimer = 0f;
+        }
+
+        if (Hunger == 0 && Health > 1)
+        {
+            starveTimer += dt;
+            if (starveTimer >= 4.0f)
+            {
+                starveTimer -= 4.0f;
+                TakeDamage(1);
+            }
+        }
+        else
+        {
+            starveTimer = 0f;
+        }
     }
 
     bool OverlapsSolid(Vector3 footPos, float halfW, float h)

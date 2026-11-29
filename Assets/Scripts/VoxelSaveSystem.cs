@@ -178,7 +178,7 @@ public static class VoxelSaveSystem
         return true;
     }
 
-    public static void SavePlayerState(string worldName, Transform playerTransform, int health = VoxelPlayerPhysics.MaxHealth)
+    public static void SavePlayerState(string worldName, Transform playerTransform, int health = VoxelPlayerPhysics.MaxHealth, int hunger = VoxelPlayerPhysics.MaxHunger, int oxygen = VoxelPlayerPhysics.MaxOxygen)
     {
         string path = Path.Combine(GetWorldDir(worldName), "player.dat");
         using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
@@ -190,6 +190,8 @@ public static class VoxelSaveSystem
             bw.Write(pos.z);
             bw.Write(playerTransform.eulerAngles.y);
             bw.Write(health);
+            bw.Write(hunger);
+            bw.Write(oxygen);
         }
     }
 
@@ -209,8 +211,10 @@ public static class VoxelSaveSystem
 
             playerPhysics.transform.position = new Vector3(x, y, z);
             playerPhysics.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
-            if (fs.Position < fs.Length)
-                playerPhysics.SetHealth(br.ReadInt32());
+            int hp = fs.Position < fs.Length ? br.ReadInt32() : VoxelPlayerPhysics.MaxHealth;
+            int hunger = fs.Position < fs.Length ? br.ReadInt32() : VoxelPlayerPhysics.MaxHunger;
+            int oxygen = fs.Position < fs.Length ? br.ReadInt32() : VoxelPlayerPhysics.MaxOxygen;
+            playerPhysics.SetSurvivalStats(hp, hunger, oxygen);
         }
         return true;
     }
