@@ -292,6 +292,10 @@ public class VoxelWorld : MonoBehaviour
     private Material runtimeTransparentMaterial;
     private Material[] chunkMaterials;
     private Texture2D underwaterTintTex;
+    private Texture2D damageFlashTex;
+    private Texture2D heartFullTex;
+    private Texture2D heartHalfTex;
+    private Texture2D heartEmptyTex;
     private Vector3Int lastPlayerChunk = new Vector3Int(int.MaxValue, int.MaxValue, int.MaxValue);
 
     // Selection wireframe & progressive mining state
@@ -328,6 +332,11 @@ public class VoxelWorld : MonoBehaviour
         underwaterTintTex.SetPixel(0, 0, new Color(0.08f, 0.34f, 0.68f, 0.34f));
         underwaterTintTex.Apply();
 
+        damageFlashTex = MakeSolidTex(new Color(0.85f, 0.10f, 0.10f, 1f));
+        heartFullTex = MakeSolidTex(new Color(0.86f, 0.16f, 0.18f, 0.96f));
+        heartHalfTex = MakeSolidTex(new Color(0.92f, 0.45f, 0.25f, 0.96f));
+        heartEmptyTex = MakeSolidTex(new Color(0.16f, 0.16f, 0.18f, 0.85f));
+
         if (inventoryUI == null)
             inventoryUI = gameObject.AddComponent<VoxelInventoryUI>();
         inventoryUI.Initialize(runtimeTexArray);
@@ -356,12 +365,14 @@ public class VoxelWorld : MonoBehaviour
         playerPhysics.GetBlockID = GetWorldBlock;
         playerPhysics.OnFootstep += voxelAudio.PlayFootstep;
         playerPhysics.OnWaterSplash += () => voxelAudio.PlayWaterSplash();
+        playerPhysics.OnDamaged += voxelAudio.PlayDamageHurt;
+        playerPhysics.OnPlayerDied += RespawnPlayer;
 
         if (pauseMenuUI == null)
             pauseMenuUI = gameObject.AddComponent<VoxelPauseMenuUI>();
         pauseMenuUI.Initialize(this, playerPhysics, inventoryUI, dayNightCycle);
 
-        VoxelSaveSystem.LoadPlayerState(worldName, playerPhysics.transform);
+        VoxelSaveSystem.LoadPlayerState(worldName, playerPhysics);
         VoxelSaveSystem.LoadInventoryState(worldName, inventoryUI, hotbarUI);
 
         // Build immediate spawn area synchronously around loaded/default player position
@@ -390,7 +401,10 @@ public class VoxelWorld : MonoBehaviour
 
         bool uiOpen = paused || (inventoryUI != null && inventoryUI.IsOpen);
         if (playerPhysics != null)
+        {
             playerPhysics.InputPaused = uiOpen;
+            playerPhysics.Invulnerable = inventoryUI != null && inventoryUI.CreativeInfiniteMode;
+        }
         if (dayNightCycle != null)
         {
             dayNightCycle.HideHUD = uiOpen;
@@ -432,7 +446,7 @@ public class VoxelWorld : MonoBehaviour
     public void SaveWorldNow()
     {
         if (playerPhysics != null)
-            VoxelSaveSystem.SavePlayerState(worldName, playerPhysics.transform);
+            VoxelSaveSystem.SavePlayerState(worldName, playerPhysics.transform, playerPhysics.Health);
         VoxelSaveSystem.SaveInventoryState(worldName, inventoryUI, hotbarUI);
 
         foreach (var chunk in chunks.Values)
@@ -465,6 +479,7 @@ public class VoxelWorld : MonoBehaviour
         {
             playerPhysics.transform.position = new Vector3(0f, 35f, 0f);
             playerPhysics.transform.rotation = Quaternion.identity;
+            playerPhysics.SetHealth(VoxelPlayerPhysics.MaxHealth);
             playerPhysics.ResetVelocity();
         }
 
@@ -856,7 +871,19 @@ public class VoxelWorld : MonoBehaviour
         if (playerPhysics != null && playerPhysics.IsEyeUnderwater && underwaterTintTex != null)
             GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), underwaterTintTex);
 
+        if (playerPhysics != null && playerPhysics.DamageFlashAlpha > 0.01f && damageFlashTex != null)
+        {
+            Color prev = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, playerPhysics.DamageFlashAlpha);
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), damageFlashTex);
+            GUI.color = prev;
+        }
+
         if ((inventoryUI != null && inventoryUI.IsOpen) || (pauseMenuUI != null && pauseMenuUI.IsPaused)) return;
+
+        // 10-Heart Survival Health bar above hotbar
+        if (playerPhysics != null && (inventoryUI == null || !inventoryUI.CreativeInfiniteMode))
+            DrawHealthBar();
 
         // Center-screen crosshair
         float cx = Screen.width * 0.5f;
@@ -1172,6 +1199,42 @@ public class VoxelWorld : MonoBehaviour
         return true;
     }
 
+    void RespawnPlayer()
+    {
+        if (playerPhysics == null) return;
+        playerPhysics.transform.position = new Vector3(0f, 35f, 0f);
+        playerPhysics.ResetVelocity();
+        RefreshStreamingAroundPlayer();
+    }
+
+    void DrawHealthBar()
+    {
+        const int heartCount = 10;
+        const float heartSize = 14f;
+        const float heartGap = 4f;
+        float hotbarW = hotbarUI != null ? (hotbarUI.slotCount * hotbarUI.slotSize + (hotbarUI.slotCount - 1) * hotbarUI.slotSpacing + 12f) : 512f;
+        float hotbarTop = Screen.height - (hotbarUI != null ? hotbarUI.slotSize + 12f + hotbarUI.bottomMargin : 82f);
+        float startX = (Screen.width - hotbarW) * 0.5f + 4f;
+        float startY = hotbarTop - 44f;
+
+        int hp = playerPhysics.Health;
+        for (int i = 0; i < heartCount; i++)
+        {
+            Rect r = new Rect(startX + i * (heartSize + heartGap), startY, heartSize, heartSize);
+            int heartThreshold = (i + 1) * 2;
+            Texture2D tex = hp >= heartThreshold ? heartFullTex : (hp == heartThreshold - 1 ? heartHalfTex : heartEmptyTex);
+            GUI.DrawTexture(r, tex);
+        }
+    }
+
+    static Texture2D MakeSolidTex(Color col)
+    {
+        Texture2D tex = new Texture2D(1, 1);
+        tex.SetPixel(0, 0, col);
+        tex.Apply();
+        return tex;
+    }
+
     static Vector3Int WorldToChunkCoord(Vector3Int w) => new Vector3Int(
         Mathf.FloorToInt(w.x / 16f),
         Mathf.FloorToInt(w.y / 16f),
@@ -1185,7 +1248,7 @@ public class VoxelWorld : MonoBehaviour
     void OnDestroy()
     {
         if (playerPhysics != null)
-            VoxelSaveSystem.SavePlayerState(worldName, playerPhysics.transform);
+            VoxelSaveSystem.SavePlayerState(worldName, playerPhysics.transform, playerPhysics.Health);
         VoxelSaveSystem.SaveInventoryState(worldName, inventoryUI, hotbarUI);
 
         pendingChunks.Clear();
@@ -1203,6 +1266,14 @@ public class VoxelWorld : MonoBehaviour
             Destroy(runtimeTransparentMaterial);
         if (underwaterTintTex != null)
             Destroy(underwaterTintTex);
+        if (damageFlashTex != null)
+            Destroy(damageFlashTex);
+        if (heartFullTex != null)
+            Destroy(heartFullTex);
+        if (heartHalfTex != null)
+            Destroy(heartHalfTex);
+        if (heartEmptyTex != null)
+            Destroy(heartEmptyTex);
         if (lineMaterial != null)
             Destroy(lineMaterial);
     }

@@ -10,7 +10,8 @@ public class VoxelAudio : MonoBehaviour
         Stone,
         Wood,
         Glass,
-        Water
+        Water,
+        Hurt
     }
 
     private AudioSource source;
@@ -29,7 +30,10 @@ public class VoxelAudio : MonoBehaviour
         clips[SoundCategory.Wood] = BuildWoodClip("VoxWood", 0.105f, 230f, 410f, 0.38f);
         clips[SoundCategory.Glass] = BuildGlassClip("VoxGlass", 0.16f, 0.30f);
         clips[SoundCategory.Water] = BuildWaterClip("VoxWater", 0.22f, 0.34f);
+        clips[SoundCategory.Hurt] = BuildThudNoiseClip("VoxHurt", 0.14f, 110f, 0.50f);
     }
+
+    public void PlayDamageHurt() => PlayCategory(SoundCategory.Hurt, 0.62f, 0.92f, 1.06f);
 
     public void PlayFootstep(byte blockID)
     {

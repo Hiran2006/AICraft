@@ -125,7 +125,7 @@ public static class VoxelSaveSystem
         return true;
     }
 
-    public static void SavePlayerState(string worldName, Transform playerTransform)
+    public static void SavePlayerState(string worldName, Transform playerTransform, int health = VoxelPlayerPhysics.MaxHealth)
     {
         string path = Path.Combine(GetWorldDir(worldName), "player.dat");
         using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
@@ -136,11 +136,13 @@ public static class VoxelSaveSystem
             bw.Write(pos.y);
             bw.Write(pos.z);
             bw.Write(playerTransform.eulerAngles.y);
+            bw.Write(health);
         }
     }
 
-    public static bool LoadPlayerState(string worldName, Transform playerTransform)
+    public static bool LoadPlayerState(string worldName, VoxelPlayerPhysics playerPhysics)
     {
+        if (playerPhysics == null) return false;
         string path = Path.Combine(GetWorldDir(worldName), "player.dat");
         if (!File.Exists(path)) return false;
 
@@ -152,8 +154,10 @@ public static class VoxelSaveSystem
             float z = br.ReadSingle();
             float yaw = br.ReadSingle();
 
-            playerTransform.position = new Vector3(x, y, z);
-            playerTransform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            playerPhysics.transform.position = new Vector3(x, y, z);
+            playerPhysics.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            if (fs.Position < fs.Length)
+                playerPhysics.SetHealth(br.ReadInt32());
         }
         return true;
     }

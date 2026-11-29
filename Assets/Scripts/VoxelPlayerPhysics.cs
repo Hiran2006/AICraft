@@ -8,8 +8,18 @@ public class VoxelPlayerPhysics : MonoBehaviour
     public float width = 0.6f;
     public float height = 1.8f;
     public float moveSpeed = 6.5f;
+    public float sprintSpeed = 9.4f;
     public float jumpForce = 8.5f;
     public float gravity = -24f;
+    public float baseFOV = 60f;
+    public float sprintFOV = 68f;
+
+    [Header("Survival & Health")]
+    public const int MaxHealth = 20;
+    public int Health { get; private set; } = MaxHealth;
+    public bool Invulnerable { get; set; }
+    public float DamageFlashAlpha { get; private set; }
+    public bool IsSprinting { get; private set; }
 
     [Header("Water & Buoyancy")]
     public float swimSpeed = 4.2f;
@@ -24,26 +34,63 @@ public class VoxelPlayerPhysics : MonoBehaviour
     public Func<Vector3Int, byte> GetBlockID;
     public Action<byte> OnFootstep;
     public Action OnWaterSplash;
+    public Action OnDamaged;
+    public Action OnPlayerDied;
 
     public bool InputPaused { get; set; }
     public bool IsInWater { get; private set; }
     public bool IsEyeUnderwater { get; private set; }
 
+    public void SetHealth(int hp) => Health = Mathf.Clamp(hp, 1, MaxHealth);
+
     public void ResetVelocity()
     {
         velocity = Vector3.zero;
         isGrounded = false;
+        wasGrounded = false;
+        fallPeakY = transform.position.y;
         stepDistanceAccum = 0f;
+    }
+
+    public void TakeDamage(int amount)
+    {
+        if (Invulnerable || amount <= 0) return;
+
+        Health = Mathf.Max(0, Health - amount);
+        DamageFlashAlpha = 0.45f;
+        OnDamaged?.Invoke();
+
+        if (Health <= 0)
+        {
+            Health = MaxHealth;
+            OnPlayerDied?.Invoke();
+        }
     }
 
     private Vector3 velocity;
     private bool isGrounded;
+    private bool wasGrounded;
     private bool wasInWater;
+    private float fallPeakY;
+    private float cactusDamageTimer;
     private float stepDistanceAccum;
     private float pitch;
+    private Camera cachedCamera;
+
+    void Start()
+    {
+        fallPeakY = transform.position.y;
+        if (cameraTransform != null)
+            cachedCamera = cameraTransform.GetComponent<Camera>();
+    }
 
     void Update()
     {
+        if (DamageFlashAlpha > 0f)
+            DamageFlashAlpha = Mathf.Max(0f, DamageFlashAlpha - Time.deltaTime * 1.4f);
+        if (cactusDamageTimer > 0f)
+            cactusDamageTimer -= Time.deltaTime;
+
         if (InputPaused) return;
 
         // Mouse Look
@@ -78,6 +125,8 @@ public class VoxelPlayerPhysics : MonoBehaviour
 
         if (IsInWater)
         {
+            IsSprinting = false;
+            fallPeakY = transform.position.y;
             velocity.x = wishDir.x * swimSpeed;
             velocity.z = wishDir.z * swimSpeed;
 
@@ -100,8 +149,10 @@ public class VoxelPlayerPhysics : MonoBehaviour
         }
         else
         {
-            velocity.x = wishDir.x * moveSpeed;
-            velocity.z = wishDir.z * moveSpeed;
+            IsSprinting = Input.GetKey(KeyCode.LeftShift) && wishDir.sqrMagnitude > 0.1f && v > 0f;
+            float speed = IsSprinting ? sprintSpeed : moveSpeed;
+            velocity.x = wishDir.x * speed;
+            velocity.z = wishDir.z * speed;
 
             if (isGrounded && Input.GetButtonDown("Jump"))
             {
@@ -112,10 +163,38 @@ public class VoxelPlayerPhysics : MonoBehaviour
             velocity.y += gravity * dt;
         }
 
+        if (cachedCamera != null)
+        {
+            float targetFov = IsSprinting ? sprintFOV : baseFOV;
+            cachedCamera.fieldOfView = Mathf.Lerp(cachedCamera.fieldOfView, targetFov, dt * 10f);
+        }
+
+        wasGrounded = isGrounded;
         Vector3 beforeMove = transform.position;
         bool hitHorizontal = MoveWithCollisions(velocity * dt);
         if (IsInWater && !IsEyeUnderwater && hitHorizontal && Input.GetButton("Jump"))
             velocity.y = Mathf.Max(velocity.y, 7.4f);
+
+        // Fall tracking & landing damage
+        if (!isGrounded && !IsInWater)
+        {
+            fallPeakY = wasGrounded ? transform.position.y : Mathf.Max(fallPeakY, transform.position.y);
+        }
+        else if (!wasGrounded && isGrounded && !IsInWater)
+        {
+            float drop = fallPeakY - transform.position.y;
+            if (drop > 3.5f)
+                TakeDamage(Mathf.RoundToInt((drop - 3.5f) * 2f));
+            fallPeakY = transform.position.y;
+        }
+
+        // Cactus contact damage
+        if (cactusDamageTimer <= 0f && GetBlockID != null &&
+            OverlapsPredicate(transform.position, halfW + 0.05f, height, p => GetBlockID(p) == VoxelBlocks.Cactus))
+        {
+            TakeDamage(1);
+            cactusDamageTimer = 0.65f;
+        }
 
         Vector3 moved = transform.position - beforeMove;
         float horizMoved = Mathf.Sqrt(moved.x * moved.x + moved.z * moved.z);
