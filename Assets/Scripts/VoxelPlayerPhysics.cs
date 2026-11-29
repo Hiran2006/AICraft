@@ -21,6 +21,9 @@ public class VoxelPlayerPhysics : MonoBehaviour
 
     public Func<Vector3Int, bool> IsBlockSolid;
     public Func<Vector3Int, bool> IsBlockWater;
+    public Func<Vector3Int, byte> GetBlockID;
+    public Action<byte> OnFootstep;
+    public Action OnWaterSplash;
 
     public bool InputPaused { get; set; }
     public bool IsInWater { get; private set; }
@@ -28,6 +31,8 @@ public class VoxelPlayerPhysics : MonoBehaviour
 
     private Vector3 velocity;
     private bool isGrounded;
+    private bool wasInWater;
+    private float stepDistanceAccum;
     private float pitch;
 
     void Update()
@@ -51,6 +56,13 @@ public class VoxelPlayerPhysics : MonoBehaviour
         IsInWater = IsBlockWater != null && OverlapsPredicate(transform.position, halfW, height * 0.85f, IsBlockWater);
         Vector3 eyePos = cameraTransform != null ? cameraTransform.position : transform.position + Vector3.up * 1.62f;
         IsEyeUnderwater = IsBlockWater != null && IsBlockWater(Vector3Int.FloorToInt(eyePos));
+
+        if (IsInWater != wasInWater)
+        {
+            wasInWater = IsInWater;
+            OnWaterSplash?.Invoke();
+            stepDistanceAccum = 0f;
+        }
 
         // Movement Input
         float h = Input.GetAxisRaw("Horizontal");
@@ -93,9 +105,31 @@ public class VoxelPlayerPhysics : MonoBehaviour
             velocity.y += gravity * dt;
         }
 
+        Vector3 beforeMove = transform.position;
         bool hitHorizontal = MoveWithCollisions(velocity * dt);
         if (IsInWater && !IsEyeUnderwater && hitHorizontal && Input.GetButton("Jump"))
             velocity.y = Mathf.Max(velocity.y, 7.4f);
+
+        Vector3 moved = transform.position - beforeMove;
+        float horizMoved = Mathf.Sqrt(moved.x * moved.x + moved.z * moved.z);
+        if (horizMoved > 0.0001f)
+        {
+            stepDistanceAccum += horizMoved;
+            if (isGrounded && !IsInWater && stepDistanceAccum >= 1.85f)
+            {
+                stepDistanceAccum = 0f;
+                if (GetBlockID != null)
+                {
+                    byte groundID = GetBlockID(Vector3Int.FloorToInt(transform.position - new Vector3(0f, 0.15f, 0f)));
+                    OnFootstep?.Invoke(groundID);
+                }
+            }
+            else if (IsInWater && stepDistanceAccum >= 2.6f)
+            {
+                stepDistanceAccum = 0f;
+                OnWaterSplash?.Invoke();
+            }
+        }
     }
 
     bool MoveWithCollisions(Vector3 delta)

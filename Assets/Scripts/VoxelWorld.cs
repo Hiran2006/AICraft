@@ -269,6 +269,7 @@ public class VoxelWorld : MonoBehaviour
     public VoxelInventoryUI inventoryUI;
     public VoxelDayNightCycle dayNightCycle;
     public VoxelDebrisSystem debrisSystem;
+    public VoxelAudio voxelAudio;
     public string worldName = "DefaultWorld";
 
     public System.Action<byte> OnBlockMiningHit;
@@ -336,9 +337,19 @@ public class VoxelWorld : MonoBehaviour
             debrisSystem = gameObject.AddComponent<VoxelDebrisSystem>();
         debrisSystem.Initialize(chunkMaterial, IsWorldBlockSolid);
 
+        if (voxelAudio == null)
+            voxelAudio = gameObject.AddComponent<VoxelAudio>();
+        voxelAudio.Initialize();
+        OnBlockMiningHit += voxelAudio.PlayMiningHit;
+        OnBlockBroken += (_, id) => voxelAudio.PlayBlockBreak(id);
+        OnBlockPlaced += (_, id) => voxelAudio.PlayBlockPlace(id);
+
         lineMaterial = new Material(Shader.Find("Hidden/Internal-Colored"));
         playerPhysics.IsBlockSolid = IsWorldBlockSolid;
         playerPhysics.IsBlockWater = IsWorldBlockWater;
+        playerPhysics.GetBlockID = GetWorldBlock;
+        playerPhysics.OnFootstep += voxelAudio.PlayFootstep;
+        playerPhysics.OnWaterSplash += () => voxelAudio.PlayWaterSplash();
 
         VoxelSaveSystem.LoadPlayerState(worldName, playerPhysics.transform);
         VoxelSaveSystem.LoadInventoryState(worldName, inventoryUI, hotbarUI);
