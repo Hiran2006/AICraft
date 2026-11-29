@@ -282,6 +282,11 @@ public class VoxelWorld : MonoBehaviour
     private readonly List<Vector3Int> unloadBuffer = new List<Vector3Int>();
     private readonly List<Vector2Int> columnsBuffer = new List<Vector2Int>();
     private readonly List<VoxelChunk> pendingChunks = new List<VoxelChunk>();
+    private readonly Queue<Vector3Int> simQueue = new Queue<Vector3Int>();
+    private readonly HashSet<Vector3Int> simSet = new HashSet<Vector3Int>();
+    private readonly Dictionary<Vector3Int, byte> waterSpreadDepth = new Dictionary<Vector3Int, byte>();
+    private readonly HashSet<Vector3Int> dirtySimChunks = new HashSet<Vector3Int>();
+    private float simTickTimer;
 
     private Texture2DArray runtimeTexArray;
     private Material runtimeTransparentMaterial;
@@ -407,7 +412,10 @@ public class VoxelWorld : MonoBehaviour
         ProcessPendingUploads();
 
         if (!uiOpen)
+        {
             HandleBlockInput();
+            ProcessVoxelSimulation();
+        }
         else
         {
             currentTarget.hit = false;
@@ -442,6 +450,10 @@ public class VoxelWorld : MonoBehaviour
         loadQueue.Clear();
         queuedSet.Clear();
         pendingChunks.Clear();
+        simQueue.Clear();
+        simSet.Clear();
+        waterSpreadDepth.Clear();
+        dirtySimChunks.Clear();
 
         foreach (var chunk in chunks.Values)
             chunk.Dispose();
@@ -908,6 +920,137 @@ public class VoxelWorld : MonoBehaviour
             chunk.RebuildMeshImmediate();
             SyncBoundaryNeighborsLightAndMesh(chunkCoord, local.x, local.y, local.z);
         }
+
+        if (blockID == VoxelBlocks.Water)
+            waterSpreadDepth[worldPos] = 0;
+        else
+            waterSpreadDepth.Remove(worldPos);
+
+        EnqueueSimAndNeighbors(worldPos);
+    }
+
+    void EnqueueSimCell(Vector3Int pos)
+    {
+        if (pos.y <= 0 || pos.y >= verticalChunks * VoxelChunk.Size) return;
+        Vector3Int chunkCoord = WorldToChunkCoord(pos);
+        if (!chunks.TryGetValue(chunkCoord, out VoxelChunk chunk) || !chunk.IsTerrainReady)
+            return;
+
+        if (simSet.Add(pos))
+            simQueue.Enqueue(pos);
+    }
+
+    void EnqueueSimAndNeighbors(Vector3Int pos)
+    {
+        EnqueueSimCell(pos);
+        for (int i = 0; i < CardinalOffsets.Length; i++)
+            EnqueueSimCell(pos + CardinalOffsets[i]);
+    }
+
+    void ProcessVoxelSimulation()
+    {
+        if (simQueue.Count == 0) return;
+
+        simTickTimer += Time.deltaTime;
+        if (simTickTimer < 0.09f) return;
+        simTickTimer = 0f;
+
+        dirtySimChunks.Clear();
+        int budget = Mathf.Min(48, simQueue.Count);
+
+        for (int step = 0; step < budget; step++)
+        {
+            Vector3Int pos = simQueue.Dequeue();
+            simSet.Remove(pos);
+
+            byte id = GetWorldBlock(pos);
+            if (id == VoxelBlocks.Sand)
+            {
+                Vector3Int below = pos + Vector3Int.down;
+                if (below.y >= 1 && IsChunkReadyAt(below))
+                {
+                    byte belowID = GetWorldBlock(below);
+                    if (belowID == VoxelBlocks.Air || belowID == VoxelBlocks.Water)
+                    {
+                        SetBlockDeferred(pos, belowID);
+                        SetBlockDeferred(below, VoxelBlocks.Sand);
+                        EnqueueSimCell(below);
+                        EnqueueSimCell(pos + Vector3Int.up);
+                        EnqueueSimAndNeighbors(pos);
+                    }
+                }
+            }
+            else if (id == VoxelBlocks.Water)
+            {
+                byte depth = waterSpreadDepth.TryGetValue(pos, out byte d) ? d : (byte)0;
+                Vector3Int below = pos + Vector3Int.down;
+
+                if (below.y >= 1 && IsChunkReadyAt(below) && GetWorldBlock(below) == VoxelBlocks.Air)
+                {
+                    SetBlockDeferred(below, VoxelBlocks.Water);
+                    waterSpreadDepth[below] = 0;
+                    EnqueueSimCell(below);
+                }
+                else if (depth < 3)
+                {
+                    byte nextDepth = (byte)(depth + 1);
+                    TrySpreadWaterHorizontal(pos + Vector3Int.left, nextDepth);
+                    TrySpreadWaterHorizontal(pos + Vector3Int.right, nextDepth);
+                    TrySpreadWaterHorizontal(pos + Vector3Int.forward, nextDepth);
+                    TrySpreadWaterHorizontal(pos + Vector3Int.back, nextDepth);
+                }
+            }
+        }
+
+        foreach (var coord in dirtySimChunks)
+            RelightAndRebuildChunk(coord);
+        dirtySimChunks.Clear();
+    }
+
+    void TrySpreadWaterHorizontal(Vector3Int targetPos, byte nextDepth)
+    {
+        if (!IsChunkReadyAt(targetPos)) return;
+        if (GetWorldBlock(targetPos) != VoxelBlocks.Air) return;
+
+        SetBlockDeferred(targetPos, VoxelBlocks.Water);
+        waterSpreadDepth[targetPos] = nextDepth;
+        EnqueueSimCell(targetPos);
+    }
+
+    bool IsChunkReadyAt(Vector3Int worldPos)
+    {
+        Vector3Int coord = WorldToChunkCoord(worldPos);
+        return chunks.TryGetValue(coord, out VoxelChunk chunk) && chunk.IsTerrainReady;
+    }
+
+    void SetBlockDeferred(Vector3Int worldPos, byte blockID)
+    {
+        Vector3Int chunkCoord = WorldToChunkCoord(worldPos);
+        if (!chunks.TryGetValue(chunkCoord, out VoxelChunk chunk)) return;
+
+        chunk.CompleteAndDisposePendingBuffers();
+        pendingChunks.Remove(chunk);
+
+        Vector3Int local = WorldToLocalCoord(worldPos, chunkCoord);
+        chunk.SetPadded(local.x + 1, local.y + 1, local.z + 1, blockID);
+        chunk.IsModified = true;
+        dirtySimChunks.Add(chunkCoord);
+
+        if (local.x == 0) MarkSimBorderDirty(chunkCoord + Vector3Int.left, 17, local.y + 1, local.z + 1, blockID);
+        if (local.x == 15) MarkSimBorderDirty(chunkCoord + Vector3Int.right, 0, local.y + 1, local.z + 1, blockID);
+        if (local.y == 0) MarkSimBorderDirty(chunkCoord + Vector3Int.down, local.x + 1, 17, local.z + 1, blockID);
+        if (local.y == 15) MarkSimBorderDirty(chunkCoord + Vector3Int.up, local.x + 1, 0, local.z + 1, blockID);
+        if (local.z == 0) MarkSimBorderDirty(chunkCoord + Vector3Int.back, local.x + 1, local.y + 1, 17, blockID);
+        if (local.z == 15) MarkSimBorderDirty(chunkCoord + Vector3Int.forward, local.x + 1, local.y + 1, 0, blockID);
+    }
+
+    void MarkSimBorderDirty(Vector3Int neighborCoord, int px, int py, int pz, byte blockID)
+    {
+        if (!chunks.TryGetValue(neighborCoord, out VoxelChunk neighbor)) return;
+        neighbor.CompleteAndDisposePendingBuffers();
+        pendingChunks.Remove(neighbor);
+        neighbor.SetPadded(px, py, pz, blockID);
+        dirtySimChunks.Add(neighborCoord);
     }
 
     void SyncNeighborBordersOnly(Vector3Int c, int lx, int ly, int lz, byte blockID)
